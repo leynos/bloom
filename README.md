@@ -51,6 +51,27 @@ that fits in the bound.
 The explorer's unit test compares it with brute force on random small programs:
 both must see the same outcomes.
 
+## Trying it on Manday
+
+[Manday](https://github.com/leynos/manday) renders on a worker while its window
+answers input. Its `manday.desk` tests run both sides, joined by two channels
+and an atomic, on windows of one or two pixels.
+
+`make test-manday MANDAY=/path/to/manday` explores them with at most one
+preemption, then plants five bugs in a copy. It finds no fault in Manday, and
+finds every planted bug:
+
+| Planted bug                               | Schedule | One ordinary run |
+| ----------------------------------------- | -------- | ---------------- |
+| A torn render calls itself complete       | 1        | fails            |
+| Staleness is sampled before the rows      | 1        | passes           |
+| A result is shown whatever its generation | 343      | passes           |
+| Closing leaves the results channel open   | 19       | passes           |
+| Closing leaves the jobs channel open      | 1        | fails            |
+
+Without a bound, and with a cap of 3,000 schedules, the third and fourth were
+missed.
+
 ## What a proof does not cover
 
 - **Weak memory.** Memory is sequentially consistent, whatever ordering the code
