@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 476" width="740" height="476" role="img" aria-labelledby="t d" font-family="system-ui, sans-serif" font-size="15" fill="#1f2933">
+<title id="t">Three histories of a ticket machine</title>
+<desc id="d">Bars show when each call began and ended. In the first history each call can be given one moment inside its bar so that the answers 0 and 1 make sense in that order. In the second both calls answered 0, and in the third a later call answered an earlier number, so no such moments exist.</desc>
+<rect width="740" height="476" rx="10" fill="#fbfaf7"/>
+<text x="24" y="34" fill="#1b7a43" text-anchor="start" font-size="15" font-weight="600">✓ Linearizable: put Ann’s moment first, then Bob’s.</text>
+<text x="24" y="71" fill="#2563a8" text-anchor="start" font-size="15" font-weight="600">Ann</text>
+<rect x="130" y="50" width="300" height="30" rx="6" fill="#2563a8" fill-opacity="0.16" stroke="#2563a8" stroke-width="2"/>
+<text x="418" y="70" fill="#1f2933" text-anchor="end" font-size="14" font-weight="400">took 0</text>
+<circle cx="230" cy="65" r="7" fill="#2563a8"/>
+<text x="24" y="113" fill="#b45309" text-anchor="start" font-size="15" font-weight="600">Bob</text>
+<rect x="250" y="92" width="350" height="30" rx="6" fill="#b45309" fill-opacity="0.16" stroke="#b45309" stroke-width="2"/>
+<text x="588" y="112" fill="#1f2933" text-anchor="end" font-size="14" font-weight="400">took 1</text>
+<circle cx="480" cy="107" r="7" fill="#b45309"/>
+<text x="24" y="180" fill="#b42318" text-anchor="start" font-size="15" font-weight="600">✗ Not linearizable: one of them must come second, and would have got 1.</text>
+<text x="24" y="217" fill="#2563a8" text-anchor="start" font-size="15" font-weight="600">Ann</text>
+<rect x="130" y="196" width="300" height="30" rx="6" fill="#2563a8" fill-opacity="0.16" stroke="#2563a8" stroke-width="2"/>
+<text x="418" y="216" fill="#1f2933" text-anchor="end" font-size="14" font-weight="400">took 0</text>
+<text x="24" y="259" fill="#b45309" text-anchor="start" font-size="15" font-weight="600">Bob</text>
+<rect x="250" y="238" width="350" height="30" rx="6" fill="#b45309" fill-opacity="0.16" stroke="#b45309" stroke-width="2"/>
+<text x="588" y="258" fill="#1f2933" text-anchor="end" font-size="14" font-weight="400">took 0</text>
+<text x="24" y="326" fill="#b42318" text-anchor="start" font-size="15" font-weight="600">✗ Not linearizable: Bob came after Ann had finished, yet got the earlier number.</text>
+<text x="24" y="363" fill="#2563a8" text-anchor="start" font-size="15" font-weight="600">Ann</text>
+<rect x="130" y="342" width="200" height="30" rx="6" fill="#2563a8" fill-opacity="0.16" stroke="#2563a8" stroke-width="2"/>
+<text x="318" y="362" fill="#1f2933" text-anchor="end" font-size="14" font-weight="400">took 1</text>
+<text x="24" y="405" fill="#b45309" text-anchor="start" font-size="15" font-weight="600">Bob</text>
+<rect x="400" y="384" width="200" height="30" rx="6" fill="#b45309" fill-opacity="0.16" stroke="#b45309" stroke-width="2"/>
+<text x="588" y="404" fill="#1f2933" text-anchor="end" font-size="14" font-weight="400">took 0</text>
+<path d="M130 452 H640" stroke="#66717d" stroke-width="2"/><path d="M640 446 l10 6 l-10 6 z" fill="#66717d"/>
+<text x="660" y="457" fill="#66717d" text-anchor="start" font-size="14" font-weight="400">time</text>
+</svg>

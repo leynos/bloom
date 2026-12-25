@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 334" width="740" height="334" role="img" aria-labelledby="t d" font-family="system-ui, sans-serif" font-size="15" fill="#1f2933">
+<title id="t">Six ways for two visitors to be counted</title>
+<desc id="d">When one visitor finishes before the other starts, the count is 2. In the other four orders both read before either writes, and the count is 1. Those four form two pairs that differ only in which visitor reads first.</desc>
+<rect width="740" height="334" rx="10" fill="#fbfaf7"/>
+<text x="24" y="32" fill="#66717d" text-anchor="start" font-size="15" font-weight="400">Each row is one order of the same four steps, from left to right.</text>
+<rect x="24" y="52" width="104" height="32" rx="6" fill="#2563a8"/><text x="76.0" y="73.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Ann reads</text>
+<rect x="136" y="52" width="104" height="32" rx="6" fill="#2563a8"/><text x="188.0" y="73.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Ann writes</text>
+<rect x="248" y="52" width="104" height="32" rx="6" fill="#b45309"/><text x="300.0" y="73.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Bob reads</text>
+<rect x="360" y="52" width="104" height="32" rx="6" fill="#b45309"/><text x="412.0" y="73.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Bob writes</text>
+<text x="490" y="73" fill="#1b7a43" text-anchor="start" font-size="15" font-weight="600">counted 2 ✓</text>
+<rect x="24" y="92" width="104" height="32" rx="6" fill="#b45309"/><text x="76.0" y="113.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Bob reads</text>
+<rect x="136" y="92" width="104" height="32" rx="6" fill="#b45309"/><text x="188.0" y="113.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Bob writes</text>
+<rect x="248" y="92" width="104" height="32" rx="6" fill="#2563a8"/><text x="300.0" y="113.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Ann reads</text>
+<rect x="360" y="92" width="104" height="32" rx="6" fill="#2563a8"/><text x="412.0" y="113.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Ann writes</text>
+<text x="490" y="113" fill="#1b7a43" text-anchor="start" font-size="15" font-weight="600">counted 2 ✓</text>
+<rect x="24" y="146" width="104" height="32" rx="6" fill="#2563a8"/><text x="76.0" y="167.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Ann reads</text>
+<rect x="136" y="146" width="104" height="32" rx="6" fill="#b45309"/><text x="188.0" y="167.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Bob reads</text>
+<rect x="248" y="146" width="104" height="32" rx="6" fill="#2563a8"/><text x="300.0" y="167.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Ann writes</text>
+<rect x="360" y="146" width="104" height="32" rx="6" fill="#b45309"/><text x="412.0" y="167.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Bob writes</text>
+<text x="490" y="167" fill="#b42318" text-anchor="start" font-size="15" font-weight="600">counted 1 ✗</text>
+<path d="M596 150 h10 v64 h-10" fill="none" stroke="#66717d" stroke-width="2"/>
+<text x="616" y="187" fill="#66717d" text-anchor="start" font-size="14" font-weight="400">no one can tell</text>
+<text x="616" y="205" fill="#66717d" text-anchor="start" font-size="14" font-weight="400">these two apart</text>
+<rect x="24" y="186" width="104" height="32" rx="6" fill="#b45309"/><text x="76.0" y="207.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Bob reads</text>
+<rect x="136" y="186" width="104" height="32" rx="6" fill="#2563a8"/><text x="188.0" y="207.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Ann reads</text>
+<rect x="248" y="186" width="104" height="32" rx="6" fill="#2563a8"/><text x="300.0" y="207.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Ann writes</text>
+<rect x="360" y="186" width="104" height="32" rx="6" fill="#b45309"/><text x="412.0" y="207.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Bob writes</text>
+<text x="490" y="207" fill="#b42318" text-anchor="start" font-size="15" font-weight="600">counted 1 ✗</text>
+<rect x="24" y="240" width="104" height="32" rx="6" fill="#2563a8"/><text x="76.0" y="261.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Ann reads</text>
+<rect x="136" y="240" width="104" height="32" rx="6" fill="#b45309"/><text x="188.0" y="261.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Bob reads</text>
+<rect x="248" y="240" width="104" height="32" rx="6" fill="#b45309"/><text x="300.0" y="261.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Bob writes</text>
+<rect x="360" y="240" width="104" height="32" rx="6" fill="#2563a8"/><text x="412.0" y="261.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Ann writes</text>
+<text x="490" y="261" fill="#b42318" text-anchor="start" font-size="15" font-weight="600">counted 1 ✗</text>
+<path d="M596 244 h10 v64 h-10" fill="none" stroke="#66717d" stroke-width="2"/>
+<text x="616" y="281" fill="#66717d" text-anchor="start" font-size="14" font-weight="400">no one can tell</text>
+<text x="616" y="299" fill="#66717d" text-anchor="start" font-size="14" font-weight="400">these two apart</text>
+<rect x="24" y="280" width="104" height="32" rx="6" fill="#b45309"/><text x="76.0" y="301.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Bob reads</text>
+<rect x="136" y="280" width="104" height="32" rx="6" fill="#2563a8"/><text x="188.0" y="301.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Ann reads</text>
+<rect x="248" y="280" width="104" height="32" rx="6" fill="#b45309"/><text x="300.0" y="301.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Bob writes</text>
+<rect x="360" y="280" width="104" height="32" rx="6" fill="#2563a8"/><text x="412.0" y="301.0" fill="#fff" text-anchor="middle" font-size="14" font-weight="600">Ann writes</text>
+<text x="490" y="301" fill="#b42318" text-anchor="start" font-size="15" font-weight="600">counted 1 ✗</text>
+</svg>

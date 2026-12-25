@@ -8,6 +8,12 @@ that fails or reports that none does.
 It is a patch to Blood 0.0.22 rather than a library. Tests need no special
 types: whatever runs on `std.tasks` and `std.sync` can be explored as it is.
 
+- [Introduction](docs/introduction.md): why some bugs hide, what it means for a
+  concurrent object to be correct, and how Bloom helps. Start here.
+- [Architecture](docs/architecture.md): what comes from Loom and from Miri, what
+  can be validated, and how the number of schedules is kept down.
+- [Case study](docs/case-study-manday.md): Bloom on a real program.
+
 ## Use
 
 ```bash
@@ -33,7 +39,8 @@ place where a few switches could go wrong.
 A test ends in one of these verdicts:
 
 - **proved**: every distinguishable schedule ran, and none failed.
-- **bounded**: none failed, but some were left out. The report says why.
+- **bounded**: none failed, but some were left out. The report says why. A task
+  that polls, as a channel can, is made to let others go, and that counts too.
 - **violated**: a schedule failed or had a data race. The report lists its
   atomic operations, and gives a command to replay it.
 
@@ -76,8 +83,8 @@ It matters most for optimized builds, which use the orderings as written. With
 
 [Manday](https://github.com/leynos/manday) renders on a worker while its window
 answers input. Its `manday.desk` tests run both sides, joined by two channels
-and an atomic, on windows of one or two pixels. Its channels hold one item, so
-the last section's note on native code applies.
+and an atomic, on windows of one or two pixels. The
+[case study](docs/case-study-manday.md) tells the whole story.
 
 `make test-manday MANDAY=/path/to/manday` explores them with at most one
 preemption, then plants five bugs in a copy. It finds no fault in Manday, and
@@ -87,13 +94,14 @@ finds every planted bug:
 | ----------------------------------------- | -------- | ---------------- |
 | A torn render calls itself complete       | 1        | fails            |
 | Staleness is sampled before the rows      | 1        | depends on luck  |
-| A result is shown whatever its generation | 343      | passes           |
-| Closing leaves the results channel open   | 19       | passes           |
+| A result is shown whatever its generation | 557      | passes           |
+| Closing leaves the results channel open   | 33       | passes           |
 | Closing leaves the jobs channel open      | 1        | fails            |
 
 Taken further by hand, one of the four tests is proved, in 32 schedules, and the
-other three pass every schedule with at most two preemptions, up to 42,336 of
-them. None of those three finished in 25 minutes without a bound.
+other three pass every schedule with at most two preemptions, up to 96,604 of
+them. An earlier version finished none of those three in 25 minutes without a
+bound.
 
 Without a bound, but with a cap of 3,000 schedules, the third and fourth were
 missed.
@@ -105,9 +113,9 @@ missed.
   if it causes a data race on raw memory. One that lets atomics alone disagree,
   as in store buffering, is not.
 - **Code that only native builds run.** Blood's library sometimes takes another
-  path in the virtual machine. Above all, a channel whose capacity is a power of
-  two is a lock-free ring in native code, but a queue under a mutex here. So a
-  proof covers how a program uses such a channel, not the ring itself.
+  path in the virtual machine. It goes to sleep at once where native code first
+  spins, for example. A channel is the same in both: Blood gives it a lock-free
+  ring only in native code, but Bloom's patch does so everywhere.
 - **Other inputs.** A proof is about one test, its seeds and its worker count.
 - **Data races through a borrow.** A borrow of shared memory counts as one read,
   made when it starts. For the rest, Bloom relies on Blood's ownership rules.
