@@ -145,7 +145,8 @@ mutex. We had explored Manday thoroughly, with a channel that its users never
 run.
 
 It came to light by sabotage. We weakened an ordering inside the ring, in a copy
-of Blood's library, and Bloom said that all was well. It was right: the ring was never built.
+of Blood's library, and Bloom said that all was well. It was right: the ring was
+never built.
 
 ```mermaid
 flowchart LR
