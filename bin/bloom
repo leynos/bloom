@@ -1,0 +1,7 @@
+#!/bin/sh
+# Blood with schedule exploration: `bloom test . --explore`. Built by `make build`.
+# A standard library store is sealed for one compiler, so the two always go together.
+here=$(readlink -f "$0")
+root=$(dirname "$(dirname "$here")")
+export BLOOD_STD_STORE="$root/.deps/blood-src/out/std-store"
+exec "$root/.deps/blood-src/out/bloom" "$@"

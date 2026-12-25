@@ -1,0 +1,1691 @@
+diff --git a/compiler/diag/perf_alarms.blood b/compiler/diag/perf_alarms.blood
+index 959c877..4592571 100644
+--- a/compiler/diag/perf_alarms.blood
++++ b/compiler/diag/perf_alarms.blood
+@@ -54,7 +54,7 @@ pub fn perf_flag_takes_value(verb: str, tok: str) -> bool {
+     match tok {
+         "--db" | "--store-branch" | "--color" | "--format" | "--self-profile-trace" => true
+         "--emit" | "--opt" | "--lto" | "--pgo" | "--emit-header" | "--rt-prefix" | "--state-type" | "-o" | "--std-store" => verb == "build"
+-        "--timeout" | "--skip-tag" | "--seed" | "--seeds" | "--fuzz" | "--engine" | "--replay" | "--slowest" | "--trials" | "--shrink-probes" => verb == "test"
++        "--timeout" | "--skip-tag" | "--seed" | "--seeds" | "--fuzz" | "--engine" | "--replay" | "--slowest" | "--trials" | "--shrink-probes" | "--workers" | "--max-preemptions" | "--max-schedules" | "--schedule" => verb == "test"
+         "--tag" => verb == "test" || verb == "pkg"
+         "--name" => verb == "pkg" || verb == "new"
+         "--path" | "--branch" | "--rev" | "--hash" | "--caps" | "--allow-callback" => verb == "pkg"
+diff --git a/compiler/drive/cli_parse.blood b/compiler/drive/cli_parse.blood
+index 6f78fe4..6e775f3 100644
+--- a/compiler/drive/cli_parse.blood
++++ b/compiler/drive/cli_parse.blood
+@@ -75,7 +75,7 @@ pub const VERB_SPECS: [VerbSpec; 18] = [
+     VerbSpec { kind: CommandVerb.Load, verb: "load", args_help: "[--stage-only] DIR", flags: "--stage-only", store_policy: StorePolicy.ReadOnly, stage: blood.drive_core.ProfileStage.Stage, identity: true },
+     VerbSpec { kind: CommandVerb.Check, verb: "check", args_help: "[PATH|SYM...]", flags: "", store_policy: StorePolicy.SyncWorkspace, stage: blood.drive_core.ProfileStage.Check, identity: true },
+     VerbSpec { kind: CommandVerb.Lint, verb: "lint", args_help: "[--fix [--dry-run]] [--dead [--entry NAME]...] [NAME|FILE...]", flags: "--fix --dry-run --dead --entry=+", store_policy: StorePolicy.SyncWorkspace, stage: blood.drive_core.ProfileStage.Check, identity: true },
+-    VerbSpec { kind: CommandVerb.Test, verb: "test", args_help: "[TARGET...] [-k TEXT]... [--exact] [--tag TAG]... [--skip-tag TAG]... [-x | --fail-fast] [--all-reaching] [--list] [--last] [--failed] [--dev | --release] [--guard[=underflow]] [--asan | --tsan | --ubsan] [--seed N | --seeds N|START:COUNT | --fuzz N|Ns | --replay TOKEN] [--trials N] [--shrink-probes N] [--engine vm|native] [--trace] [--timeout SEC|TEST=SEC]... [--show-output] [--update] [--slowest N]", flags: "--all-reaching --timeout=+ -k=+ --exact --tag=+ --skip-tag=+ -x --fail-fast --show-output --update --list --last --failed --dev --release --guard? --asan --tsan --ubsan --trace --seed= --seeds= --fuzz= --engine= --replay= --slowest= --trials= --shrink-probes=", store_policy: StorePolicy.SyncWorkspace, stage: blood.drive_core.ProfileStage.TestRun, identity: true },
++    VerbSpec { kind: CommandVerb.Test, verb: "test", args_help: "[TARGET...] [-k TEXT]... [--exact] [--tag TAG]... [--skip-tag TAG]... [-x | --fail-fast] [--all-reaching] [--list] [--last] [--failed] [--dev | --release] [--guard[=underflow]] [--asan | --tsan | --ubsan] [--seed N | --seeds N|START:COUNT | --fuzz N|Ns | --replay TOKEN | --explore] [--workers N] [--max-preemptions N] [--max-schedules N] [--schedule TOKEN] [--trials N] [--shrink-probes N] [--engine vm|native] [--trace] [--timeout SEC|TEST=SEC]... [--show-output] [--update] [--slowest N]", flags: "--all-reaching --timeout=+ -k=+ --exact --tag=+ --skip-tag=+ -x --fail-fast --show-output --update --list --last --failed --dev --release --guard? --asan --tsan --ubsan --trace --seed= --seeds= --fuzz= --engine= --replay= --slowest= --trials= --shrink-probes= --explore --workers= --max-preemptions= --max-schedules= --schedule=", store_policy: StorePolicy.SyncWorkspace, stage: blood.drive_core.ProfileStage.TestRun, identity: true },
+     VerbSpec { kind: CommandVerb.Bench, verb: "bench", args_help: "[-k SUBSTR] [--samples N] [--warmup-ms MS] [--min-ms MS] [--hw] [--compare REF] [--save PATH|NAME] [--sums TSV] [--twin NAME] [FILE|DIR|NAME...]", flags: "-k= --samples= --warmup-ms= --min-ms= --hw --save= --compare= --sums= --twin=", store_policy: StorePolicy.SyncWorkspace, stage: blood.drive_core.ProfileStage.TestRun, identity: true },
+     VerbSpec { kind: CommandVerb.Show, verb: "show", args_help: "[--sig [--docs] | --docs | --callers [--kind calls|types|traits|impls|all] | --expanded] [--all] SYM...", flags: "--sig --docs --callers --expanded --all --kind=", store_policy: StorePolicy.SyncWorkspace, stage: blood.drive_core.ProfileStage.StoreCommit, identity: false },
+     VerbSpec { kind: CommandVerb.Build, verb: "build", args_help: "[ENTRY] [-o OUT] [--dev | --release] [--emit exe|dylib|cdylib|staticlib|ir] [--opt 0|1|2|3|s|z] [--lto off|thin|full] [--pgo off|generate[=DIR]|use=PATH] [--asan | --tsan | --ubsan] [--symbols] [--emit-header PATH] [--rt-prefix NAME] [--state-type TYPE] [--target TRIPLE]", flags: "--dev --release --emit= --opt= --lto= --pgo= --asan --tsan --ubsan --symbols --emit-header= --rt-prefix= --state-type= -o= --target=", hidden_flags: "--strip-blame --no-fallback --export-rt --dylib --cdylib --staticlib --emit-ir --std-store=", store_policy: StorePolicy.SyncWorkspace, stage: blood.drive_core.ProfileStage.Emit, identity: true },
+@@ -1747,6 +1747,7 @@ pub enum TestCases {
+     Seeds { span: blood.runner.SimSpan }
+     Search { budget: SearchBudget }
+     Replay { witness: std.tape.Replay }
++    Explore { plan: blood.runner.ExplorePlan }
+ }
+ 
+ @derive(Copy)
+@@ -1919,7 +1920,7 @@ fn test_options(verb: str, split: SplitFlags) fails { CliError } {
+     for (key, _) in split.ordered {
+         if is_global_flag(key) || flag_is_repeat(specs, key) { continue }
+         let group = match key {
+-            "--seed" | "--seeds" | "--fuzz" | "--replay" => "--fuzz"
++            "--seed" | "--seeds" | "--fuzz" | "--replay" | "--explore" => "--fuzz"
+             "-x" | "--fail-fast" => "--fail-fast"
+             _ => key.clone()
+         }
+@@ -1952,8 +1953,39 @@ fn test_replay(verb: str, token: str) -> TestCases fails { CliError } {
+     .Replay { witness: w }
+ }
+ 
++/// The options that say how `--explore` explores; each is refused without it.
++fn test_explore(verb: str, split: SplitFlags) -> Option<blood.runner.ExplorePlan> fails { CliError } {
++    if !split.switches.contains("--explore") {
++        for flag in ["--workers", "--max-preemptions", "--max-schedules", "--schedule"] {
++            if split.values.contains(flag) { fail CliError.BadOperand { verb: verb.clone(), arg: flag.clone(), want: "$flag requires --explore", refusal: true } }
++        }
++        return .None
++    }
++    let plan = blood.runner.ExplorePlan {}
++    if split.values.lookup("--schedule") is .Some(raw) {
++        for flag in ["--workers", "--max-preemptions", "--max-schedules"] {
++            if split.values.contains(flag) { fail CliError.BadOperand { verb: verb.clone(), arg: flag.clone(), want: "--schedule alone: the token names the whole run", refusal: true } }
++        }
++        let .Some(token) = blood.runner.ScheduleToken.read(raw) else { fail CliError.BadOperand { verb: verb.clone(), arg: raw.clone(), want: "a sched1_ token for --schedule" } }
++        plan.token = .Some(token)
++    }
++    let most = blood.runner.EXPLORE_WORKERS_MAX
++    let want = "an integer in 1..=${most} for --workers"
++    if test_ascii_u64(verb, split, "--workers", want)? is .Some(n) {
++        if n == 0 || n > most { fail CliError.BadOperand { verb: verb.clone(), arg: "$n", want } }
++        plan.workers = n
++    }
++    plan.preemptions = test_ascii_u64(verb, split, "--max-preemptions", "a non-negative integer for --max-preemptions")?
++    if test_ascii_u64(verb, split, "--max-schedules", "a positive integer for --max-schedules")? is .Some(n) {
++        if n == 0 { fail CliError.BadOperand { verb: verb.clone(), arg: "0", want: "a positive integer for --max-schedules" } }
++        plan.max_schedules = n
++    }
++    .Some(plan)
++}
++
+ fn test_cases(verb: str, split: SplitFlags) -> TestCases fails { CliError } {
+     let values = split.values
++    if test_explore(verb, split)? is .Some(plan) { return .Explore { plan } }
+     let raw_search: Option<str> = values.lookup("--fuzz")
+     if raw_search is Option.Some(raw) {
+         if raw.ends_with("s") { return .Search { budget: .Seconds { secs: test_number(verb, raw[0..raw.len() - 1].clone(), true)? } } }
+@@ -2033,7 +2065,7 @@ priv fn test_list_conflict(
+         let hit: Option<str> = match key {
+             "-x" | "--fail-fast" | "--trace" | "--timeout" | "--show-output" | "--update"
+             | "--slowest" | "--trials" | "--shrink-probes" | "--dev" | "--release" => Option<str>.Some(key.clone())
+-            "--fuzz" | "--replay" | "--seed" | "--seeds" =>
++            "--fuzz" | "--replay" | "--seed" | "--seeds" | "--explore" =>
+                 if !(cases is .Default) { Option<str>.Some(key.clone()) } else { Option<str>.None }
+             "--engine" =>
+                 if !(engine is .Auto) { Option<str>.Some("--engine") } else { Option<str>.None }
+@@ -2176,12 +2208,12 @@ fn test_request(verb: str, split: SplitFlags) -> TestRequest fails { CliError }
+         cases = test_replay(verb, split.positionals[0])?
+         targets = []
+     }
+-    if trace && (filtered || tag_filtered || cases is .Search || (cases is .Seeds { span } && span.count != 1)) {
++    if trace && (filtered || tag_filtered || cases is .Search | .Explore || (cases is .Seeds { span } && span.count != 1)) {
+         fail CliError.BadOperand { verb: verb.clone(), arg: "--trace", want: "one test, one seed or one replay" }
+     }
+-    if trace || cases is .Search {
++    if trace || cases is .Search | .Explore {
+         if !(eff_engine is .Auto | .Vm) {
+-            let option = if trace { "--trace" } else { "--fuzz" }
++            let option = if trace { "--trace" } else if cases is .Explore { "--explore" } else { "--fuzz" }
+             fail CliError.BadOperand { verb: verb.clone(), arg: option, want: "$option requires the VM; use --engine vm", refusal: true }
+         }
+         eff_engine = .Vm
+diff --git a/compiler/drive/cli_parse_tests.blood b/compiler/drive/cli_parse_tests.blood
+index fcd3fdd..b014113 100644
+--- a/compiler/drive/cli_parse_tests.blood
++++ b/compiler/drive/cli_parse_tests.blood
+@@ -1386,6 +1386,8 @@ priv fn sample_argv_for_flag(verb: str, flag: str) -> Vec<str> {
+         if flag == "--engine" { return ["test", "--engine", "native", "app.t"] }
+         if flag == "--slowest" { return ["test", "--slowest", "5", "app.t"] }
+         if flag == "--trials" || flag == "--shrink-probes" { return ["test", flag.clone(), "5", "app.t"] }
++        if flag == "--workers" || flag == "--max-preemptions" || flag == "--max-schedules" { return ["test", "--explore", flag.clone(), "5", "app.t"] }
++        if flag == "--schedule" { return ["test", "--explore", "--schedule", "sched1_0_2_9_0", "app.t"] }
+         if flag == "--replay" {
+             let tok = std.tape.replay_token("app.t", 1u64, [])
+             return ["test", "--replay", tok]
+@@ -3297,3 +3299,31 @@ test "cli_parse: perf_flag_takes_value matches GLOBAL_FLAGS and VERB_SPECS" {
+         assert !blood.diag.perf_flag_takes_value(spec.verb, "--nonexistent")
+     }
+ }
++
++test "cli_parse: --explore and the options that shape it" {
++    match pa(["test", "--explore", "app.t"])?.cmd {
++        Command.Test { req } => {
++            assert req.engine is .Vm && req.targets == ["app.t"]
++            assert req.cases is .Explore { plan } && plan.workers == 2 && plan.preemptions is .None && plan.token is .None
++        }
++        _ => assert false
++    }
++    match pa(["test", "--explore", "--workers", "3", "--max-preemptions", "0", "--max-schedules", "9", "app.t"])?.cmd {
++        Command.Test { req } => assert req.cases is .Explore { plan } && plan.workers == 3 && plan.preemptions == .Some(0) && plan.max_schedules == 9
++        _ => assert false
++    }
++    match pa(["test", "--explore", "--schedule", "sched1_4_2_9_0x2.1", "app.t"])?.cmd {
++        Command.Test { req } => assert req.cases is .Explore { plan } && plan.token is .Some(t) && t.seed == 4 && t.steps.len() == 3
++        _ => assert false
++    }
++    let bad: Vec<Vec<str>> = [
++        ["test", "--workers", "3"], ["test", "--schedule", "sched1_4_2_9_0"], ["test", "--max-preemptions", "1"], ["test", "--max-schedules", "1"],
++        ["test", "--explore", "--workers", "0"], ["test", "--explore", "--workers", "65"], ["test", "--explore", "--max-schedules", "0"],
++        ["test", "--explore", "--schedule", "nonsense"], ["test", "--explore", "--schedule", "sched1_4_2_9_0", "--workers", "2"],
++    ]
++    for argv in bad { assert try { let _ = pa(argv)?; false } catch { e => e is CliError.BadOperand { verb: "test", .. } } }
++    for other in [["--fuzz", "5"], ["--seed", "1"]] {
++        assert try { let _ = pa(["test", "--explore", other[0].clone(), other[1].clone()])?; false } catch { _ => true }
++    }
++    assert try { let _ = pa(["test", "--explore", "--engine", "native"])?; false } catch { _ => true }
++}
+diff --git a/compiler/drive/test_plan_k2.blood b/compiler/drive/test_plan_k2.blood
+index 8d98b5b..a2ceddd 100644
+--- a/compiler/drive/test_plan_k2.blood
++++ b/compiler/drive/test_plan_k2.blood
+@@ -525,7 +525,7 @@ fn k2_distances(capture: K2TestCapture, change: K2Change, seeds: Set<blood_core.
+ }
+ 
+ fn k2_exclusion(kind: K2Declaration, cases: TestCases) -> Option<str> {
+-    if cases is .Default { return .None }
++    if cases is .Default | .Explore { return .None }
+     if kind is .Plain { return .Some("not a seeded test") }
+     if kind is .Seed && cases is .Search { return .Some("seed only; use --seeds START:COUNT") }
+     .None
+diff --git a/compiler/drive/test_run/exec/cohort.blood b/compiler/drive/test_run/exec/cohort.blood
+index f1c7298..81146e2 100644
+--- a/compiler/drive/test_run/exec/cohort.blood
++++ b/compiler/drive/test_run/exec/cohort.blood
+@@ -12,7 +12,7 @@ fn k2_test_cohort_force_widen() -> bool needs { std.os.Libc } {
+ }
+ 
+ fn k2_cohort_lane(t: blood.runner.SelectedTest, step: K2DirectStep, policy: blood.runner.TestPolicy) -> Option<K2CohortLane> {
+-    if policy.trace || policy.source is .Search | .Replay { return .None }
++    if policy.trace || policy.source is .Search | .Replay | .Explore { return .None }
+     if t.abi.vm_only() || t.span.count == 0 { return .None }
+     let rel = t.effective_release() || policy.effective_release()
+     let grd = blood.runner.GuardMode.merge(t.effective_guard(), policy.effective_guard())
+diff --git a/compiler/drive/test_run/exec/core.blood b/compiler/drive/test_run/exec/core.blood
+index 3f93038..089f9eb 100644
+--- a/compiler/drive/test_run/exec/core.blood
++++ b/compiler/drive/test_run/exec/core.blood
+@@ -10,7 +10,7 @@ namespace blood.drive;
+ enum K2Route { QueryV2 }
+ 
+ @derive(Copy, std.Json)
+-enum K2Input { Default, Seeds, Replay, Search }
++enum K2Input { Default, Seeds, Replay, Search, Explore }
+ 
+ /// One selected test, typed. `engine`/`tier` are absent until its Link and case ABI resolve,
+ /// `refusal` is absent unless preparation refused, and no empty string stands in for either.
+@@ -357,6 +357,7 @@ fn k2_case_source(cases: TestCases) -> blood.runner.CaseSource {
+         .Seeds { span } => .Seeds(span)
+         .Replay { witness } => .Replay(witness.clone())
+         .Search { budget: .Candidates { count } } => .Search(blood.runner.FuzzGuidedPlan { seed: 0, runs: count, secs: 0 })
++        .Explore { plan } => .Explore(plan.clone())
+         .Search { budget: .Seconds { secs } } => .Search(blood.runner.FuzzGuidedPlan { seed: 0, runs: std.u64.MAX, secs })
+     }
+ }
+@@ -503,7 +504,7 @@ fn k2_live(owner: blood.store_v2.Session, pin: blood_core.PublishFence) -> bool
+ /// A direct test request may use a direct dev-image backend: never a listing, trace, guided
+ /// search, replay, explicit VM, or LLVM-only Release/Guarded run.
+ fn k2_direct_request(req: TestRequest) -> bool {
+-    !req.list && !req.trace && (req.engine is .Auto | .Native) && !req.release && !req.guard.enabled() && !req.sanitizer.is_enabled() && !(req.cases is .Search) && !(req.cases is .Replay)
++    !req.list && !req.trace && (req.engine is .Auto | .Native) && !req.release && !req.guard.enabled() && !req.sanitizer.is_enabled() && !(req.cases is .Search | .Explore) && !(req.cases is .Replay)
+ }
+ 
+ /// Pure decision for whether a test invocation needs `CloseTarget.dev_image = true`.
+diff --git a/compiler/drive/test_run/exec/run.blood b/compiler/drive/test_run/exec/run.blood
+index 46a4229..7e855d3 100644
+--- a/compiler/drive/test_run/exec/run.blood
++++ b/compiler/drive/test_run/exec/run.blood
+@@ -2476,6 +2476,7 @@ fn k2_run_selected_with(mut disk: blood.drive_core.Disk, owner: blood.store_v2.S
+         .Default => ()
+         .Seeds { .. } => r.source = .Seeds
+         .Replay { witness } => { r.source = .Replay; r.replay = std.tape.replay_token(witness.suite, witness.seed, witness.draws) }
++        .Explore { .. } => r.source = .Explore
+         .Search { budget } => { r.source = .Search; if budget is .Seconds { secs } { r.search_seconds = secs } }
+     }
+     for hit in selection.plan.picks {
+diff --git a/compiler/drive/test_run/log.blood b/compiler/drive/test_run/log.blood
+index d484271..f9ba1f7 100644
+--- a/compiler/drive/test_run/log.blood
++++ b/compiler/drive/test_run/log.blood
+@@ -336,7 +336,7 @@ priv fn test_run_log_should_record(frozen: bool, listing: bool, failed_only: boo
+ 
+ /// Project a reduced `K2Receipt` into a compact `TestRunLog` (passing choices are omitted).
+ priv fn test_run_log_from_receipt(r: K2Receipt, timestamp: str, failed_only: bool, filter: str) -> TestRunLog {
+-    let mode: str = match r.source { K2Input.Default => "default", K2Input.Seeds => "seeds", K2Input.Replay => "replay", K2Input.Search => "search" }
++    let mode: str = match r.source { K2Input.Default => "default", K2Input.Seeds => "seeds", K2Input.Replay => "replay", K2Input.Search => "search", K2Input.Explore => "explore" }
+     let scope: str = match r.scope { K2Scope.Workspace => "workspace", K2Scope.Local => "local", K2Scope.Reaching => "reaching", K2Scope.Declarations => "declarations", K2Scope.Edited => "edited" }
+     let failures: Vec<TestRunFailure> = []
+     for c in r.choices {
+diff --git a/compiler/drive/test_run/receipt.blood b/compiler/drive/test_run/receipt.blood
+index 79b1286..705f5a3 100644
+--- a/compiler/drive/test_run/receipt.blood
++++ b/compiler/drive/test_run/receipt.blood
+@@ -96,7 +96,7 @@ priv fn k2_text_details(r: K2Receipt, skip_plain_passes: bool, show_notes: bool,
+             if k2_replay_passed(r, c, o) {
+                 let tier = match c.tier { .Some(t) => k2_tier_name(t), .None => "unknown" }
+                 text.push("  NON-DETERMINISTIC (if code is unchanged): replay witness passed instead of failing (scheduler or leaked host effect; engine=${k2_engine_name(o.engine)} tier=$tier process=${c.process} tape=${c.tape} fibers=${c.fibers})\n")
+-            } else if show_notes && !r.listing && c.refusal is .None && o.stop is .Failed | .Timeout | .Crash && o.original == "" {
++            } else if show_notes && !r.listing && !(r.source is .Explore) && c.refusal is .None && o.stop is .Failed | .Timeout | .Crash && o.original == "" {
+                 // Use `note:` (not `hint:`) so `enrich_human_failure_hints` in `cli.blood` does not
+                 // treat a flake note as an existing diagnostic hint and suppress `diagnose_cc_failure`.
+                 let seeded = c.cases > 1 || r.source is .Seeds | .Search || c.tape || c.widths.len() > 0 || o.seed is .Some(_)
+diff --git a/compiler/drive/test_run/replay.blood b/compiler/drive/test_run/replay.blood
+index bbe9417..de72e8b 100644
+--- a/compiler/drive/test_run/replay.blood
++++ b/compiler/drive/test_run/replay.blood
+@@ -576,7 +576,7 @@ fn k2_list_engine_of(code: u8) -> Option<blood.runner.TestEngine> {
+ }
+ 
+ fn k2_list_source_code(src: K2Input) -> u8 {
+-    match src { .Default => 0u8, .Seeds => 1u8, .Replay => 2u8, .Search => 3u8 }
++    match src { .Default => 0u8, .Seeds => 1u8, .Replay => 2u8, .Search => 3u8, .Explore => 4u8 }
+ }
+ 
+ fn k2_list_source_of(code: u8) -> Option<K2Input> {
+@@ -584,6 +584,7 @@ fn k2_list_source_of(code: u8) -> Option<K2Input> {
+     if code == 1u8 { return .Some(.Seeds) }
+     if code == 2u8 { return .Some(.Replay) }
+     if code == 3u8 { return .Some(.Search) }
++    if code == 4u8 { return .Some(.Explore) }
+     .None
+ }
+ 
+@@ -603,6 +604,13 @@ fn k2_pack_test_cases(cases: TestCases, mut out: Vec<u8>) {
+             out.push(3u8)
+             bind.Pack.pack(secs, mut out.items)
+         }
++        .Explore { plan } => {
++            out.push(5u8)
++            bind.Pack.pack(plan.workers, mut out.items)
++            bind.Pack.pack(plan.preemptions ?? std.u64.MAX, mut out.items)
++            bind.Pack.pack(plan.max_schedules, mut out.items)
++            bind.Pack.pack(match plan.token { .Some(token) => token.show(), .None => "" }, mut out.items)
++        }
+         .Replay { witness } => {
+             out.push(4u8)
+             bind.Pack.pack(witness.suite, mut out.items)
+diff --git a/compiler/eval/bytecode.blood b/compiler/eval/bytecode.blood
+index 9f36d60..c84999c 100644
+--- a/compiler/eval/bytecode.blood
++++ b/compiler/eval/bytecode.blood
+@@ -79,7 +79,7 @@ priv const BC_META_HOST: u64 = 53
+ priv const BC_LEAF_BIT: u64 = 1u64 << 63
+ /// Special hook symbols whose callee must never take the `BC_LEAF_BIT` fast path: the
+ /// `std.tasks.fiber_*`, `std.Tape`/`std.tape`, and `std.rt` tables live in `vm_fibers.blood` (SSOT).
+-priv const BC_SPECIAL_SYMS: [compiler.SymbolHash; 22] = [FIBER_SYMS[0], FIBER_SYMS[1], FIBER_SYMS[2], FIBER_SYMS[3], FIBER_SYMS[4], FIBER_SYMS[5], FIBER_SYMS[6], TAPE_PICK_SYM, TAPE_UINT_SPAN_SYM, TAPE_INT_SPAN_SYM, TAPE_PICK_ANY_SYM, TAPE_PICK_ANY_MOD_SYM, TAPE_REJECT_SYM, TAPE_MARK_SYM, FFI_CSTR_STATIC_SYM, FFI_CSTR_LEN_SYM, FFI_CSTR_TO_STR_SYM, RT_ALLOC_SYM, RT_FREE_SYM, SLICE_EQ_U8_SYM, STR_WITH_CAPACITY_SYM, STR_RESERVE_SYM]
++priv const BC_SPECIAL_SYMS: [compiler.SymbolHash; 24] = [FIBER_SYMS[0], FIBER_SYMS[1], FIBER_SYMS[2], FIBER_SYMS[3], FIBER_SYMS[4], FIBER_SYMS[5], FIBER_SYMS[6], FIBER_SYMS[7], FIBER_SYMS[8], TAPE_PICK_SYM, TAPE_UINT_SPAN_SYM, TAPE_INT_SPAN_SYM, TAPE_PICK_ANY_SYM, TAPE_PICK_ANY_MOD_SYM, TAPE_REJECT_SYM, TAPE_MARK_SYM, FFI_CSTR_STATIC_SYM, FFI_CSTR_LEN_SYM, FFI_CSTR_TO_STR_SYM, RT_ALLOC_SYM, RT_FREE_SYM, SLICE_EQ_U8_SYM, STR_WITH_CAPACITY_SYM, STR_RESERVE_SYM]
+ /// Terminators: jump to a, branch on dst to a or b, return a, switch on dst, else `eval_branch` on `BirTerminator`.
+ priv const BC_JUMP: u64 = 56
+ priv const BC_BRANCH: u64 = 57
+diff --git a/compiler/eval/interp.blood b/compiler/eval/interp.blood
+index 20c9b3a..6e35f16 100644
+--- a/compiler/eval/interp.blood
++++ b/compiler/eval/interp.blood
+@@ -15,7 +15,7 @@ priv enum ConstPhase { Cold, Running, Done }
+ /// pools the running fiber spends from: its own calls' and, for a fiber, its spawner's at the spawn.
+ /// All three `const_memo` writers (const return, `eval_const_shared`, `const_batch_value`) strip
+ /// `Val.Str.cap` to `0` at the const boundary, matching native baked consts.
+-pub struct EvalClock { steps: u64, max: u64, left: u64, step_synced: u64 = NO_LIMIT, step_pools: Vec<u64> = [], step_chain: Vec<u32> = [], step_free: Vec<u32> = [], unwind: u64 = 0, target_os: Option<u8>, reach: Reach, allocs: u64 = 0, alloc_pools: Vec<u64> = [], alloc_chain: Vec<u32> = [], alloc_free: Vec<u32> = [], alloc_cap: u64 = NO_LIMIT, bytes: u64 = 0, heap_bytes: u64 = 0, lent_bytes: u64 = 0, bytes_max: u64 = NO_LIMIT, const_phase: Vec<ConstPhase> = [], const_memo: Vec<Option<Val>> = [], const_of: Vec<Option<u32>> = [], const_stack: Vec<u32> = [], const_marks: Vec<u64> = [], const_bank_marks: Vec<u64> = [], const_fresh: Vec<u32> = [], trace: TraceRing = TraceRing {}, fiber_tid: u64 = 0, frames: u64 = 0, wrote: bool = false, ptr_width: compiler.PtrWidth = compiler.PtrWidth.B64, rt: RtCells = RtCells {}, staged_const_arr: Map<u64, bool> = Map.new(), staged_const_trap: Option<bool> = Option.None, harness_tape: Option<CellId> = Option.None, harness_rng: Option<CellId> = Option.None }
++pub struct EvalClock { steps: u64, max: u64, left: u64, step_synced: u64 = NO_LIMIT, step_pools: Vec<u64> = [], step_chain: Vec<u32> = [], step_free: Vec<u32> = [], unwind: u64 = 0, target_os: Option<u8>, reach: Reach, allocs: u64 = 0, alloc_pools: Vec<u64> = [], alloc_chain: Vec<u32> = [], alloc_free: Vec<u32> = [], alloc_cap: u64 = NO_LIMIT, bytes: u64 = 0, heap_bytes: u64 = 0, lent_bytes: u64 = 0, bytes_max: u64 = NO_LIMIT, const_phase: Vec<ConstPhase> = [], const_memo: Vec<Option<Val>> = [], const_of: Vec<Option<u32>> = [], const_stack: Vec<u32> = [], const_marks: Vec<u64> = [], const_bank_marks: Vec<u64> = [], const_fresh: Vec<u32> = [], trace: TraceRing = TraceRing {}, fiber_tid: u64 = 0, sched_on: bool = false, sched_go: bool = false, sched_now: u64 = 0, sched_unordered: Set<u32> = Set.new(), sched_seen: Option<u64> = .None, frames: u64 = 0, wrote: bool = false, ptr_width: compiler.PtrWidth = compiler.PtrWidth.B64, rt: RtCells = RtCells {}, staged_const_arr: Map<u64, bool> = Map.new(), staged_const_trap: Option<bool> = Option.None, harness_tape: Option<CellId> = Option.None, harness_rng: Option<CellId> = Option.None }
+ /// A program run's runtime singletons (`rt_root_addr`, `rt_tls_addr`): one zeroed `rt_alloc`-shaped
+ /// block for the run and one per fiber slot, made on first use; `0` is not made yet. Off
+ /// (`program: false`) in compile-time evaluation, where each of them is a `Gap`.
+@@ -2821,6 +2821,11 @@ priv fn eval_run_loop<C: EvalDeadline>(m: compiler.BirModule, index: Vec<Option<
+     defer heap_copies_exit_all(mut h, orig_copy_chain, orig_copy_pools, move orig_copy_free)
+     let pool: Vec<EvalFrame> = []
+     let fib = fibers_for_bc_seeded(m, mut bc, fiber_seed)
++    fib.sched = std.mem.replace<Sched>(mut cap.sched, Sched {})
++    defer { sched_saw(mut fib.sched, clk.sched_seen); cap.sched = std.mem.replace<Sched>(mut fib.sched, Sched {}) }
++    clk.sched_on = fib.sched.on; clk.sched_go = false; clk.sched_now = 0; clk.sched_unordered = Set.new()
++    // An explored entry's answer, held while the fibers it left run to their ends.
++    let held: Option<EvalAnswer> = .None
+     fib.alloc_floor = orig_alloc_pools; fib.step_floor = orig_step_pools; fib.copy_floor = orig_copy_pools
+     let entry_hmk = heap_mark(h)
+     let entry_frames = clk.frames
+@@ -2920,7 +2925,12 @@ priv fn eval_run_loop<C: EvalDeadline>(m: compiler.BirModule, index: Vec<Option<
+                                     match fiber_op_of(fib, func) {
+                                         Option.Some(op) => {
+                                             let _ = eval_at(f, dst)?
+-                                            fiber_host(m, mut fib, op, dst, vals, stack, mut f, mut h, mut clk)?
++                                            let stops = if op is .ParkTimeout && clk.sched_on && clk.fiber_tid != 0 && !clk.sched_go { fiber_timed_park_at(vals, h, clk) } else { Option<SchedAccess>.None }
++                                            clk.sched_go = false
++                                            if stops is .Some(access) {
++                                                pc.ip = call_ip
++                                                fiber_act(mut fib, .Visible { access })
++                                            } else { fiber_host(m, mut fib, op, dst, vals, stack, mut f, mut h, mut clk)? }
+                                         }
+                                         Option.None => {
+                                             eval_call_enter(m, mut bc, func, dst, has_args, move Option<Vec<Val>>.Some(vals), move val_lent, move stack_env, mut f, mut pc, mut stack, mut pool, mut fib, mut h, mut clk, mut cap)?
+@@ -2989,8 +2999,9 @@ priv fn eval_run_loop<C: EvalDeadline>(m: compiler.BirModule, index: Vec<Option<
+                         clk.const_phase[entry_ck] = ConstPhase.Done
+                         clk.const_fresh.push(entry_ck.to_u32())
+                     }
+-                    break EvalAnswer { value: out, steps: clk.steps, reached: clk.reach.reached.clone() }
+-                }
++                    let answer = EvalAnswer { value: out, steps: clk.steps, reached: clk.reach.reached.clone() }
++                    if clk.sched_on && fiber_retire_main(mut fib) { held = .Some(answer); true } else { break answer }
++                } else {
+                 let saved = try { stack.pop()? } catch { _ => { eval_fault_gap(m, f, pc, stack, h, clk.trace, mut cap); fail Gap { what: "missing suspended call" } } }
+                 clk.lent_bytes = clk.lent_bytes - saved.caller.lent_bytes
+                 try {
+@@ -3039,6 +3050,7 @@ priv fn eval_run_loop<C: EvalDeadline>(m: compiler.BirModule, index: Vec<Option<
+                 }
+                 if f.lent_bytes != 0u64 { eval_frame_clear_lent(mut f) }
+                 pool.push(move f); pc = saved.pc; f = move saved.caller; false
++                }
+             }
+             EvalStep.Interrupt => {
+                 if clk.trace.on { trace_push(mut clk.trace, clk.steps, f.func, Option<u32>.None, .Return); if stack.len() == 0 { cap.ring = clk.trace.clone() } }
+@@ -3067,7 +3079,15 @@ priv fn eval_run_loop<C: EvalDeadline>(m: compiler.BirModule, index: Vec<Option<
+             }
+         } }
+         if !gives_way { continue }
+-        let next = fiber_pick(mut fib) ?? fail fiber_deadlock(m, fib, f, pc, stack, clk, h, mut cap)
++        sched_saw(mut fib.sched, clk.sched_seen); clk.sched_seen = .None
++        let picked = fiber_pick(mut fib)
++        if picked is .None {
++            if fib.sched.stop is .Some(why) { fail Gap { what: sched_stop_why(why) } }
++            if std.mem.replace<Option<EvalAnswer>>(mut held, .None) is .Some(answer) { break answer.clone() }
++        }
++        let next = picked ?? fail fiber_deadlock(m, fib, f, pc, stack, clk, h, mut cap)
++        clk.sched_go = fib.sched.go; clk.sched_now = fib.now_ns
++        if fib.sched.explain && fib.sched.go { sched_explain_at(mut fib.sched, fiber_stack_funcs(fib, next, f, stack)) }
+         if next == fib.cur { continue }
+         let (c, n) = (fib.cur.to_u64(), next.to_u64())
+         step_pools_flush(mut clk)
+diff --git a/compiler/eval/schedule.blood b/compiler/eval/schedule.blood
+new file mode 100644
+index 0000000..0948eb2
+--- /dev/null
++++ b/compiler/eval/schedule.blood
+@@ -0,0 +1,375 @@
++/// Systematic schedule exploration for the VM's fibers: which fiber runs at each atomic operation,
++/// and which schedules still have to run before every distinguishable one has.
++///
++/// A *visible* operation is an atomic load, store or read-modify-write, a park, or a wake. A fiber
++/// stops before each one, so the scheduler always knows what every runnable fiber does next. All
++/// other code is local to its fiber, runs without a choice, and commutes with everything.
++///
++/// Without a preemption bound this is source-DPOR with sleep sets (Abdulla et al., POPL 2014): two
++/// orders of independent operations are explored once. With a bound the reduction is off, because a
++/// reduced search can discard the one representative that fits inside the bound.
++///
++/// The memory model is sequential consistency. Weaker outcomes that `Relaxed`, `Acquire` or
++/// `Release` allow on real hardware are never produced.
++namespace blood.eval;
++
++/// What one visible operation does to its cell. A failed compare-and-swap counts as a write.
++@derive(Copy, Eq)
++pub enum SchedOp { Load, Store, Rmw, Park, Wake }
++
++@derive(Copy, Eq)
++pub struct SchedAccess { pub op: SchedOp, pub cell: u32 }
++
++/// [[sched_conflict]] for an operation that has run. One that turned out idle, a wake that readied
++/// nobody or a park that did not sleep, left the queue alone, so another wake cannot tell.
++priv fn sched_conflict_ran(e: SchedEvent, b: SchedAccess) -> bool {
++    if e.idle && b.op is .Wake { return false }
++    sched_conflict(e.access, b)
++}
++
++/// A runnable fiber and the visible operation it is stopped at.
++@derive(Copy, Eq)
++pub struct SchedReady { pub fiber: u32, pub access: SchedAccess }
++
++/// One choice of a schedule: the fiber, and for a wake-one the waiter it readied.
++@derive(Copy, Eq)
++pub struct SchedStep { pub fiber: u32, pub pick: u32 }
++
++/// Whether the order of two operations of different fibers can be observed. A park reads its cell
++/// and joins the queue that a wake empties; a wake never reads the cell's value.
++pub fn sched_conflict(a: SchedAccess, b: SchedAccess) -> bool {
++    if a.cell != b.cell { return false }
++    match a.op {
++        .Load => b.op is .Store | .Rmw
++        .Store | .Rmw => !(b.op is .Wake)
++        .Park => b.op is .Store | .Rmw | .Wake
++        .Wake => b.op is .Park | .Wake
++    }
++}
++
++/// Where a schedule stood before its `n`th visible operation, and what is left to try there.
++pub struct SchedNode {
++    enabled: Vec<SchedReady> = []
++    /// Fibers to run from here: the backtrack set, with those already run.
++    todo: Vec<u32> = []
++    /// Fibers whose schedules from here are already covered.
++    slept: Vec<SchedReady> = []
++    step: SchedStep
++    /// How many waiters `step`'s wake-one could have readied.
++    picks: u32 = 0
++    /// Preemptions spent before this choice.
++    spent: u64 = 0
++}
++
++/// An executed visible operation. `clock[f]` is one past the last event of fiber `f` that happens
++/// before it (its own included). `value` is what the cell held afterwards; `funcs` is the call stack,
++/// innermost first, when `explain` is on.
++pub struct SchedEvent { pub fiber: u32, pub access: SchedAccess, clock: Vec<u64>, idle: bool = false, pub value: Option<u64> = .None, pub funcs: Vec<u32> = [] }
++
++/// Why a run ended before the test did. None of these is a verdict on the test.
++@derive(Copy, Eq)
++pub enum SchedStop {
++    /// Everything runnable is asleep: another schedule covers this one.
++    Covered
++    /// The schedule passed `max_ops` visible operations.
++    TooLong
++    /// The run no longer matches the choices it was given.
++    Drift
++}
++
++/// The explorer's whole state: `nodes` is the current branch and survives between runs; everything
++/// from `events` on describes one run.
++pub struct Sched {
++    pub on: bool = false
++    /// `Tasks.width()` under [[std.tasks.Tasks.Deterministic]].
++    pub workers: u64 = 1
++    pub preemptions: Option<u64> = .None
++    pub max_ops: u64 = 20000
++    pub replay: Option<Vec<SchedStep>> = .None
++    pub explain: bool = false
++    nodes: Vec<SchedNode> = []
++    /// The first event whose races have not been looked at.
++    fresh: u64 = 0
++    /// Whether the bound ever withheld a choice, or fairness ever held a spinning fiber back.
++    pub clipped: bool = false
++    pub held_back: bool = false
++
++    pub events: Vec<SchedEvent> = []
++    pub entries: Vec<u32> = []
++    clocks: Vec<Vec<u64>> = []
++    pending: Vec<Option<SchedAccess>> = []
++    yields: Vec<u64> = []
++    /// Set when the chosen fiber must run the operation it is stopped at.
++    go: bool = false
++    pub stop: Option<SchedStop> = .None
++}
++
++/// Yields a fiber may make in a row, with no write of its own and no operation of another fiber in
++/// between, before it has to let another fiber go first. A polling loop would otherwise never end.
++priv const SCHED_FREE_YIELDS: u64 = 2
++
++pub fn sched_new(workers: u64, preemptions: Option<u64>) -> Sched { Sched { on: true, workers, preemptions } }
++
++priv fn clock_at(c: Vec<u64>, fiber: u32) -> u64 { if fiber.to_u64() < c.len() { c[fiber.to_u64()] } else { 0 } }
++
++priv fn clock_join(mut into: Vec<u64>, from: Vec<u64>) {
++    while into.len() < from.len() { into.push(0) }
++    for i in 0..from.len() { if from[i] > into[i] { into[i] = from[i] } }
++}
++
++priv fn ready_of(rs: Vec<SchedReady>, fiber: u32) -> Option<SchedReady> {
++    for r in rs { if r.fiber == fiber { return .Some(r) } }
++    .None
++}
++
++/// Readies `s` for its next run, keeping the branch it is on.
++pub fn sched_begin(mut s: Sched) {
++    s.events = []
++    s.entries = []
++    s.clocks = []
++    s.pending = []
++    s.yields = []
++    s.go = false
++    s.stop = .None
++    sched_fiber(mut s, 0, 0)
++}
++
++/// Makes room for fiber `f`, whose entry is `func`.
++priv fn sched_fiber(mut s: Sched, f: u64, func: u32) {
++    while s.clocks.len() <= f {
++        s.clocks.push([])
++        s.pending.push(.None)
++        s.yields.push(0)
++        s.entries.push(0)
++    }
++    s.entries[f] = func
++}
++
++/// Everything `parent` did happens before everything `child` does.
++pub fn sched_spawn(mut s: Sched, parent: u64, child: u64, func: u32) {
++    sched_fiber(mut s, child, func)
++    s.clocks[child] = s.clocks[parent].clone()
++}
++
++/// Everything `from` did so far happens before what `to` does next.
++pub fn sched_after(mut s: Sched, from: u64, to: u64) {
++    let c = s.clocks[from].clone()
++    clock_join(mut s.clocks[to], c)
++}
++
++/// The clock moves only when nothing can run, so a jump orders all that came before it ahead of
++/// all that comes after.
++pub fn sched_barrier(mut s: Sched) {
++    let all: Vec<u64> = []
++    for c in s.clocks { clock_join(mut all, c) }
++    for i in 0..s.clocks.len() { s.clocks[i] = all.clone() }
++}
++
++pub fn sched_yield(mut s: Sched, fiber: u64) { s.yields[fiber] += 1 }
++
++pub fn sched_stopped_at(mut s: Sched, fiber: u64, access: SchedAccess) { s.pending[fiber] = .Some(access) }
++
++/// The runnable fibers that may be chosen: all but those spinning, unless only those are left.
++priv fn sched_fair(mut s: Sched, ready: Vec<SchedReady>) -> Vec<SchedReady> {
++    let out: Vec<SchedReady> = []
++    for r in ready { if s.yields[r.fiber.to_u64()] <= SCHED_FREE_YIELDS { out.push(r) } }
++    if out.len() == ready.len() { return out }
++    s.held_back = true
++    if out.len() == 0 { ready.clone() } else { out }
++}
++
++/// Chooses which of `ready` (never empty) performs its operation, and records it as an event.
++/// None when the run has to stop; `s.stop` says why.
++pub fn sched_choose(mut s: Sched, ready: Vec<SchedReady>) -> Option<u32> {
++    let at = s.events.len()
++    let enabled = sched_fair(mut s, ready)
++    if at >= s.max_ops { s.stop = .Some(.TooLong); return .None }
++    if s.replay is .Some(steps) {
++        if at >= steps.len() || ready_of(enabled, steps[at].fiber) is .None { s.stop = .Some(.Drift); return .None }
++        s.nodes.push(SchedNode { step: steps[at] })
++    } else if at < s.nodes.len() {
++        if s.nodes[at].enabled != enabled { s.stop = .Some(.Drift); return .None }
++    } else {
++        let .Some(node) = sched_open(mut s, at, enabled) else { s.stop = .Some(.Covered); return .None }
++        s.nodes.push(node)
++    }
++    let fiber = s.nodes[at].step.fiber
++    let .Some(r) = ready_of(enabled, fiber) else { s.stop = .Some(.Drift); return .None }
++    sched_record(mut s, r)
++    s.pending[fiber.to_u64()] = .None
++    s.go = true
++    .Some(fiber)
++}
++
++/// A new node after the current branch. It goes on with the fiber that ran last where it can, so
++/// that the first schedules, and the counterexamples among them, switch as little as possible.
++priv fn sched_open(mut s: Sched, at: u64, enabled: Vec<SchedReady>) -> Option<SchedNode> {
++    let last: Option<u32> = if at == 0 { .None } else { .Some(s.events[at - 1].fiber) }
++    let slept: Vec<SchedReady> = []
++    let spent: u64 = 0
++    if at > 0 {
++        let up = s.nodes[at - 1]
++        let ran = s.events[at - 1]
++        if s.preemptions is .None {
++            for q in up.slept { if q.fiber != ran.fiber && !sched_conflict_ran(ran, q.access) { slept.push(q) } }
++        }
++        let before: Option<u32> = if at == 1 { .None } else { .Some(s.events[at - 2].fiber) }
++        let cut = if before is .Some(b) { b != ran.fiber && ready_of(up.enabled, b) is .Some } else { false }
++        spent = up.spent + (if cut { 1u64 } else { 0u64 })
++    }
++    let first: Option<u32> = .None
++    for r in enabled {
++        if ready_of(slept, r.fiber) is .Some { continue }
++        if first is .None || (last is .Some(l) && l == r.fiber) { first = .Some(r.fiber) }
++    }
++    let .Some(fiber) = first else { return .None }
++    let todo: Vec<u32> = [fiber]
++    if s.preemptions is .Some(most) {
++        let goes_on = last is .Some(l) && l == fiber
++        if goes_on && spent >= most {
++            if enabled.len() > 1 { s.clipped = true }
++        } else {
++            for r in enabled { if r.fiber != fiber { todo.push(r.fiber) } }
++        }
++    }
++    .Some(SchedNode { enabled: enabled.clone(), todo, slept, step: SchedStep { fiber, pick: 0 }, spent })
++}
++
++/// Appends `r`'s operation, orders it after every earlier one it conflicts with, and asks for the
++/// reverse order of each race it is in.
++priv fn sched_record(mut s: Sched, r: SchedReady) {
++    let at = s.events.len()
++    let f = r.fiber.to_u64()
++    let clock = s.clocks[f].clone()
++    let races: Vec<u64> = []
++    let i = at
++    // Latest first: an event that an already joined one follows is ordered through it, not racing.
++    while i > 0 {
++        i -= 1
++        if !sched_conflict_ran(s.events[i], r.access) { continue }
++        if s.events[i].fiber != r.fiber && clock_at(clock, s.events[i].fiber) <= i { races.push(i) }
++        clock_join(mut clock, s.events[i].clock)
++    }
++    while clock.len() <= f { clock.push(0) }
++    clock[f] = at + 1
++    if at >= s.fresh && s.preemptions is .None && s.replay is .None {
++        for x in races { sched_reverse(mut s, x, r.fiber, clock) }
++    }
++    s.clocks[f] = clock.clone()
++    s.events.push(SchedEvent { fiber: r.fiber, access: r.access, clock, idle: r.access.op is .Park | .Wake })
++    let wrote = r.access.op is .Store | .Rmw
++    for i in 0..s.yields.len() { if i != f || wrote { s.yields[i] = 0 } }
++}
++
++/// Makes sure that some schedule runs `fiber`'s next operation, whose clock is `clock`, before
++/// event `x`: the events after `x` that do not depend on it, then that operation, form a schedule
++/// that branches off at `x`, and one of the fibers that can start it must be in the backtrack set.
++priv fn sched_reverse(mut s: Sched, x: u64, fiber: u32, clock: Vec<u64>) {
++    let by = s.events[x].fiber
++    let kept: Vec<u64> = []
++    let seen: Vec<u32> = []
++    let starts: Vec<u32> = []
++    for k in x + 1..s.events.len() {
++        let e = s.events[k]
++        if clock_at(e.clock, by) > x { continue }
++        if !seen.contains(e.fiber) {
++            seen.push(e.fiber)
++            if sched_is_first(s, kept, e.clock) { starts.push(e.fiber) }
++        }
++        kept.push(k)
++    }
++    if !seen.contains(fiber) && sched_is_first(s, kept, clock) { starts.push(fiber) }
++    for q in starts { if s.nodes[x].todo.contains(q) { return } }
++    let want: Option<u32> = if starts.contains(fiber) { .Some(fiber) } else if starts.len() > 0 { .Some(starts[0]) } else { .None }
++    if want is .Some(q) && ready_of(s.nodes[x].enabled, q) is .Some { s.nodes[x].todo.push(q); return }
++    // Only fairness can leave a starter unable to run at `x`. Trying them all is always enough.
++    let every: Vec<u32> = [r.fiber for r in s.nodes[x].enabled]
++    for q in every { if !s.nodes[x].todo.contains(q) { s.nodes[x].todo.push(q) } }
++}
++
++/// Whether none of the `kept` events happens before one whose clock is `clock`.
++priv fn sched_is_first(s: Sched, kept: Vec<u64>, clock: Vec<u64>) -> bool {
++    for k in kept { if clock_at(clock, s.events[k].fiber) > k { return false } }
++    true
++}
++
++/// The park just chosen sleeps, or the wake just chosen readies a waiter.
++pub fn sched_busy(mut s: Sched) { if s.events.len() > 0 { s.events[s.events.len() - 1].idle = false } }
++
++/// Which of `n` waiters the running wake-one of `cell` readies. Every one gets its turn.
++pub fn sched_waiter(mut s: Sched, cell: u32, n: u64) -> u64 {
++    if s.events.len() == 0 { return 0 }
++    // A wake that was no choice point has no alternatives to come back for.
++    if s.events[s.events.len() - 1].access != (SchedAccess { op: .Wake, cell }) { return 0 }
++    let at = s.events.len() - 1
++    s.nodes[at].picks = n.to_u32()
++    let k = s.nodes[at].step.pick.to_u64()
++    if k < n { k } else { 0 }
++}
++
++/// Moves on to the next schedule to run; false when none is left.
++pub fn sched_next(mut s: Sched) -> bool {
++    while s.nodes.len() > 0 {
++        let at = s.nodes.len() - 1
++        s.fresh = at
++        let step = s.nodes[at].step
++        if step.pick + 1 < s.nodes[at].picks {
++            s.nodes[at].step.pick = step.pick + 1
++            return true
++        }
++        if ready_of(s.nodes[at].enabled, step.fiber) is .Some(done) { s.nodes[at].slept.push(done) }
++        let next: Option<u32> = .None
++        for q in s.nodes[at].todo {
++            if ready_of(s.nodes[at].slept, q) is .None { next = .Some(q); break }
++        }
++        if next is .Some(fiber) {
++            s.nodes[at].step = SchedStep { fiber, pick: 0 }
++            s.nodes[at].picks = 0
++            return true
++        }
++        s.nodes.truncate(at)
++    }
++    false
++}
++
++/// The choices of the run that just ended.
++pub fn sched_steps(s: Sched) -> Vec<SchedStep> { [s.nodes[i].step for i in 0..std.num.min(s.events.len(), s.nodes.len())] }
++
++/// What the run's operations looked like, with cells numbered by first use: equal for two runs of
++/// one schedule, and different when the code under a replay token has moved.
++pub fn sched_print(s: Sched) -> u32 {
++    let cells: Vec<u32> = []
++    let bytes: Vec<u8> = []
++    for e in s.events {
++        let c = sched_cell_name(mut cells, e.access.cell)
++        let op: u8 = match e.access.op { .Load => 0, .Store => 1, .Rmw => 2, .Park => 3, .Wake => 4 }
++        bytes.push(op)
++        for w in [e.fiber.to_u64(), c] { for k in 0..4u64 { bytes.push(((w >> (k * 8)) & 255).to_u8()) } }
++    }
++    (std.hash.fnv1a(bytes.view_of()) & 0xffff_ffffu64).to_u32()
++}
++
++/// `cell`'s number in order of first use.
++pub fn sched_cell_name(mut cells: Vec<u32>, cell: u32) -> u64 {
++    for i in 0..cells.len() { if cells[i] == cell { return i } }
++    cells.push(cell)
++    cells.len() - 1
++}
++
++/// Notes the call stack that the event chosen last was reached through.
++priv fn sched_explain_at(mut s: Sched, move funcs: Vec<u32>) {
++    if s.events.len() > 0 { s.events[s.events.len() - 1].funcs = funcs }
++}
++
++/// Notes what the cell of the event chosen last held once its operation was done.
++priv fn sched_saw(mut s: Sched, value: Option<u64>) {
++    if value is .Some && s.events.len() > 0 { s.events[s.events.len() - 1].value = value }
++}
++
++priv fn sched_stop_why(why: SchedStop) -> str {
++    match why {
++        .Covered => "schedule already covered"
++        .TooLong => "schedule too long"
++        .Drift => "schedule drifted"
++    }
++}
+diff --git a/compiler/eval/schedule_tests.blood b/compiler/eval/schedule_tests.blood
+new file mode 100644
+index 0000000..5c2aef2
+--- /dev/null
++++ b/compiler/eval/schedule_tests.blood
+@@ -0,0 +1,160 @@
++/// Checks the explorer against brute force: small random programs run under every interleaving
++/// there is, and under those the explorer picks, and both must see the same outcomes.
++namespace blood.eval.tests;
++
++/// One operation of a toy fiber. A store writes a number of its own; an update doubles and adds
++/// one; a park sleeps while its cell is 0; `one` makes a wake ready one waiter and not all.
++@derive(Copy)
++priv struct ToyOp { op: blood.eval.SchedOp, cell: u32, one: bool = false, value: u64 = 0 }
++
++priv struct ToyRun { cells: Vec<u64>, at: Vec<u64>, parked: Vec<Option<u32>>, log: str = "" }
++
++priv fn toy_run(prog: Vec<Vec<ToyOp>>) -> ToyRun {
++    ToyRun { cells: [0, 0], at: [0 for _ in prog], parked: [Option<u32>.None for _ in prog] }
++}
++
++priv fn toy_live(prog: Vec<Vec<ToyOp>>, r: ToyRun, f: u64) -> bool { r.parked[f] is .None && r.at[f] < prog[f].len() }
++
++/// The fibers a wake of `cell` finds waiting.
++priv fn toy_waiters(r: ToyRun, cell: u32) -> Vec<u64> { [f for f in 0..r.parked.len() if r.parked[f] is .Some(c) && c == cell] }
++
++/// Performs fiber `f`'s next operation; `pick` is the waiter that a wake-one readies.
++priv fn toy_step(prog: Vec<Vec<ToyOp>>, mut r: ToyRun, f: u64, pick: u64) -> Vec<u64> {
++    let o = prog[f][r.at[f]]
++    r.at[f] += 1
++    let c = o.cell.to_u64()
++    match o.op {
++        .Load => r.log.push("$f.${r.at[f]}=${r.cells[c]};")
++        .Store => r.cells[c] = o.value
++        .Rmw => r.cells[c] = (r.cells[c] * 2 + 1) % 1000
++        .Park => if r.cells[c] == 0 { r.parked[f] = .Some(o.cell) }
++        .Wake => {
++            let ws = toy_waiters(r, o.cell)
++            let woken: Vec<u64> = if ws.len() == 0 { [] } else if o.one { [ws[pick]] } else { ws }
++            for w in woken { r.parked[w] = .None }
++            return woken
++        }
++    }
++    []
++}
++
++/// What a finished run looks like from inside: what each load read, the cells, who is stuck.
++priv fn toy_outcome(prog: Vec<Vec<ToyOp>>, r: ToyRun) -> str {
++    let reads: Vec<str> = [s.clone() for s in r.log.split(";")]
++    reads.sort()
++    let stuck: Vec<u64> = [f for f in 0..prog.len() if r.parked[f] is .Some(_)]
++    "${std.text.join(reads, ";")} ${r.cells[0]},${r.cells[1]} ${stuck.len()}:${if stuck.len() > 0 { stuck[0] } else { 0 }}"
++}
++
++/// Every outcome of every interleaving; answers how many interleavings there are.
++priv fn toy_all(prog: Vec<Vec<ToyOp>>, r: ToyRun, mut out: Set<str>) -> u64 {
++    let n: u64 = 0
++    for f in 0..prog.len() {
++        if !toy_live(prog, r, f) { continue }
++        let o = prog[f][r.at[f]]
++        let picks: u64 = if o.op is .Wake && o.one { std.num.max(toy_waiters(r, o.cell).len(), 1) } else { 1 }
++        for k in 0..picks {
++            let next = r.clone()
++            let _ = toy_step(prog, mut next, f, k)
++            n += toy_all(prog, next, mut out)
++        }
++    }
++    if n > 0 { return n }
++    out.insert(toy_outcome(prog, r))
++    1
++}
++
++/// The outcomes of the schedules that the explorer picks; answers how many ran to their ends.
++priv fn toy_explored(prog: Vec<Vec<ToyOp>>, preemptions: Option<u64>, mut out: Set<str>) -> u64 {
++    let s = blood.eval.sched_new(2, preemptions)
++    let n: u64 = 0
++    loop {
++        blood.eval.sched_begin(mut s)
++        for f in 1..prog.len() { blood.eval.sched_spawn(mut s, 0, f, 0) }
++        let r = toy_run(prog)
++        loop {
++            let ready: Vec<blood.eval.SchedReady> = []
++            for f in 0..prog.len() {
++                if !toy_live(prog, r, f) { continue }
++                let o = prog[f][r.at[f]]
++                let access = blood.eval.SchedAccess { op: o.op, cell: o.cell }
++                blood.eval.sched_stopped_at(mut s, f, access)
++                ready.push(blood.eval.SchedReady { fiber: f.to_u32(), access })
++            }
++            if ready.len() == 0 { n += 1; out.insert(toy_outcome(prog, r)); break }
++            let .Some(f) = blood.eval.sched_choose(mut s, ready) else { break }
++            let o = prog[f.to_u64()][r.at[f.to_u64()]]
++            let ws = if o.op is .Wake && o.one { toy_waiters(r, o.cell).len() } else { 0u64 }
++            let pick = if ws > 0 { blood.eval.sched_waiter(mut s, o.cell, ws) } else { 0 }
++            let woken = toy_step(prog, mut r, f.to_u64(), pick)
++            if woken.len() > 0 || r.parked[f.to_u64()] is .Some(_) { blood.eval.sched_busy(mut s) }
++            for w in woken { blood.eval.sched_after(mut s, f.to_u64(), w) }
++        }
++        if !blood.eval.sched_next(mut s) { return n }
++    }
++}
++
++priv fn toy_draw(mut x: u64, n: u64) -> u64 {
++    x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
++    (x >> 33) % n
++}
++
++/// Two or three fibers of up to three operations each, over two cells.
++priv fn toy_program(mut x: u64) -> Vec<Vec<ToyOp>> {
++    let fibers = 2 + toy_draw(mut x, 2)
++    let prog: Vec<Vec<ToyOp>> = []
++    for f in 0..fibers {
++        let ops: Vec<ToyOp> = []
++        for k in 0..1 + toy_draw(mut x, 3) {
++            let kinds: [blood.eval.SchedOp; 7] = [.Load, .Load, .Store, .Rmw, .Park, .Wake, .Wake]
++            let op = kinds[toy_draw(mut x, 7)]
++            ops.push(ToyOp { op, cell: toy_draw(mut x, 2).to_u32(), one: toy_draw(mut x, 2) == 0, value: 10 + f * 10 + k })
++        }
++        prog.push(ops)
++    }
++    prog
++}
++
++/// How many programs one seed tries.
++priv const TOY_PROGRAMS: u64 = 60
++
++test "the explorer sees every outcome that brute force sees" (seed: u64) {
++    for i in 0..TOY_PROGRAMS {
++        let x = seed * 100_003 + i
++        let prog = toy_program(mut x)
++        let all: Set<str> = Set.new()
++        let some: Set<str> = Set.new()
++        let every = toy_all(prog, toy_run(prog), mut all)
++        let ran = toy_explored(prog, .None, mut some)
++        assert some == all
++        assert ran <= every
++    }
++}
++
++test "a bound that nothing reaches runs every interleaving once" (seed: u64) {
++    for i in 0..TOY_PROGRAMS / 4 {
++        let x = seed * 200_003 + i
++        let prog = toy_program(mut x)
++        let all: Set<str> = Set.new()
++        let some: Set<str> = Set.new()
++        let every = toy_all(prog, toy_run(prog), mut all)
++        assert toy_explored(prog, .Some(100), mut some) == every
++        assert some == all
++    }
++}
++
++priv fn toy_writes(cell: u32) -> Vec<ToyOp> { [ToyOp { op: .Store, cell, value: 1 }, ToyOp { op: .Store, cell, value: 2 }] }
++
++test "independent writers need one schedule" {
++    let out: Set<str> = Set.new()
++    assert toy_explored([toy_writes(0), toy_writes(1)], .None, mut out) == 1
++    assert out.len() == 1
++}
++
++test "preemptions bound the schedules" {
++    let out: Set<str> = Set.new()
++    // Either fiber first, and never a switch in the middle of one.
++    assert toy_explored([toy_writes(0), toy_writes(0)], .Some(0), mut out) == 2
++    assert toy_explored([toy_writes(0), toy_writes(0)], .Some(1), mut out) == 4
++    assert toy_explored([toy_writes(0), toy_writes(0)], .Some(2), mut out) == 6
++}
+diff --git a/compiler/eval/trace.blood b/compiler/eval/trace.blood
+index 77ae581..fc11431 100644
+--- a/compiler/eval/trace.blood
++++ b/compiler/eval/trace.blood
+@@ -47,7 +47,7 @@ pub struct TraceFrame { pub func: u32, pub origin: u32, pub slots: Vec<TraceSlot
+ /// at or before byte 61 when needed), even when `keep_frames` is also set.
+ /// `tape`: a `bt1_` replay's witness, which serves every `std.Tape.pick` the run makes (`tape_pick`) and
+ /// is left as the run read it, past a trap too, for `std.tape.check_exact`.
+-pub struct TraceCapture { pub ring: TraceRing = TraceRing {}, pub frames: Vec<TraceFrame> = [], pub frames_omitted: u64 = 0, pub keep_frames: bool = false, pub tape: Option<std.Tape> = .None }
++pub struct TraceCapture { pub ring: TraceRing = TraceRing {}, pub frames: Vec<TraceFrame> = [], pub frames_omitted: u64 = 0, pub keep_frames: bool = false, pub tape: Option<std.Tape> = .None, pub sched: Sched = Sched {} }
+ 
+ /// Detach the running fiber's origin cursor and install `next`, with no allocation or clone.
+ priv fn trace_swap_cursor(mut r: TraceRing, move next: TraceCursor) -> TraceCursor {
+diff --git a/compiler/eval/vm_exec.blood b/compiler/eval/vm_exec.blood
+index ebab42e..89df64f 100644
+--- a/compiler/eval/vm_exec.blood
++++ b/compiler/eval/vm_exec.blood
+@@ -10,7 +10,8 @@ priv const VM_SLOT_BITS: u8 = 3
+ priv fn eval_perf_tag<C: EvalDeadline>(tag: u64, clk: EvalClock, h: Heap, deadline: C) -> u64 fails { Gap } {
+     match tag {
+         BC_PERF_HEAP_ALLOCS => clk.allocs
+-        BC_PERF_NOW_NS => deadline.now_ns(clk.steps)
++        // Steps depend on the schedule, so an explored run reads the virtual clock instead.
++        BC_PERF_NOW_NS => if clk.sched_on { clk.sched_now } else { deadline.now_ns(clk.steps) }
+         BC_PERF_HEAP_BYTES => fail Gap { what: "std.perf.heap_bytes requires native slab allocator" }
+         BC_PERF_BUFFER_COPIES => heap_copies_total(h)
+         BC_PERF_STEPS => clk.steps
+@@ -548,6 +549,12 @@ priv fn vm_run_fn<C: EvalDeadline>(m: compiler.BirModule, fn_: compiler.BirFunct
+         if sdirty != 0 { sdirty = vm_flush(mut f, sw, sk, sdirty) }
+         pc.bb = bb.to_u32(); pc.ip = ip + 1; f.steps = clk.steps
+         let op = fn_.blocks[bb].insts[ip].op; let origin = fn_.blocks[bb].insts[ip].origin
++        let touched: Option<u32> = .None
++        if clk.sched_on && clk.fiber_tid != 0 && clk.const_stack.len() == 0 && fiber_visible(m, op, f, h) is .Some(access) && !clk.sched_unordered.contains(access.cell) {
++            if !clk.sched_go { pc.ip = ip; break EvalStep.Fiber { act: FiberAct.Visible { access } } }
++            clk.sched_go = false
++            touched = .Some(access.cell)
++        }
+         if clk.trace.on { trace_push(mut clk.trace, clk.steps, f.func, origin, .Step) }
+         if op is compiler.BirOp.Call { dst, callee, args: call_args } && meta_host_lookup(hosts, callee) is .Some(host_op) {
+             vm_exec_meta_host(host_op, call_args, dst, origin, mut f, mut h, mut clk)?
+@@ -564,6 +571,7 @@ priv fn vm_run_fn<C: EvalDeadline>(m: compiler.BirModule, fn_: compiler.BirFunct
+         else {
+             let next = try { eval_inst(m, index, bb, ip, op, origin, fn_.blocks[bb].insts[ip].ownership, stack_depth, mut f, mut h, mut clk, mut pending, mut bc)? } catch {
+                 Trap { kind, func, steps, site, detail } => fail Trap { kind, func, steps, site: eval_site(site, func, f, origin), detail }, Gap { what } => fail Gap { what } }
++            if touched is .Some(raw) { clk.sched_seen = fiber_cell_word(h, raw) }
+             if next is EvalNext.Call { dst, func } { break EvalStep.Call { dst, func, has_args: eval_op_has_args(op), captures: pending.captures, stack_env: pending.stack_env } }
+             if next is EvalNext.Fiber { act } { break EvalStep.Fiber { act } }
+         }
+diff --git a/compiler/eval/vm_fibers.blood b/compiler/eval/vm_fibers.blood
+index 32ee157..9741f09 100644
+--- a/compiler/eval/vm_fibers.blood
++++ b/compiler/eval/vm_fibers.blood
+@@ -23,10 +23,11 @@ pub struct VmFiber {
+ }
+ /// The `std.tasks.fiber_*` functions the scheduler serves in place of their bodies, which are what a native run does.
+ @derive(Copy)
+-pub enum FiberOp { Spawn, Join, Yield, Sleep, Now, Seed, ParkTimeout }
+-/// What a `Park` instruction asks of the scheduler.
++pub enum FiberOp { Spawn, Join, Yield, Sleep, Now, Seed, ParkTimeout, Width, Unordered }
++/// What a `Park` instruction asks of the scheduler, or, while schedules are explored, that the
++/// running fiber has stopped before a visible operation (`schedule.blood`).
+ @derive(Copy)
+-pub enum FiberAct { Park { cell: u32 }, Wake { cell: u32, all: bool } }
++pub enum FiberAct { Park { cell: u32 }, Wake { cell: u32, all: bool }, Visible { access: SchedAccess } }
+ /// `ops` is indexed by function and empty when the module calls no fiber op; `all[0]` is the run's
+ /// entry, pushed at the first fiber op. `pick`/`uint_span`/`int_span`/`pick_any`/`reject`/`mark` are the
+ /// `std.Tape` functions linked in the module; `harness_tape`/`harness_rng` pin the harness-owned tape cell
+@@ -45,16 +46,16 @@ pub struct VmCStrOps {
+ 
+ /// Fiber scheduler state. `free` is a private `std.BinaryHeap` min-heap of recycled `Done` worker
+ /// slot indices `> 0`; uniqueness is enforced by `fiber_finish` rejecting already-`Done` slots.
+-pub struct Fibers { ops: Vec<Option<FiberOp>> = [], all: Vec<VmFiber> = [], gens: Vec<u32> = [], priv free: std.BinaryHeap<std.Reverse<u32>> = std.BinaryHeap.new(), cap: u64 = FIBERS_MAX, cur: u32 = 0, rng: u64 = FIBER_SEED, now_ns: u64 = 0, pick: Option<u32> = Option<u32>.None, uint_span: Option<u32> = Option<u32>.None, int_span: Option<u32> = Option<u32>.None, pick_any: Option<u32> = Option<u32>.None, reject: Option<u32> = Option<u32>.None, mark: Option<u32> = Option<u32>.None, cstr_ops: VmCStrOps = VmCStrOps {}, harness_tape: Option<CellId> = Option<CellId>.None, harness_rng: Option<CellId> = Option<CellId>.None, alloc_floor: u64 = 0, step_floor: u64 = 0, copy_floor: u64 = 0 }
++pub struct Fibers { ops: Vec<Option<FiberOp>> = [], all: Vec<VmFiber> = [], gens: Vec<u32> = [], priv free: std.BinaryHeap<std.Reverse<u32>> = std.BinaryHeap.new(), cap: u64 = FIBERS_MAX, cur: u32 = 0, rng: u64 = FIBER_SEED, now_ns: u64 = 0, pick: Option<u32> = Option<u32>.None, uint_span: Option<u32> = Option<u32>.None, int_span: Option<u32> = Option<u32>.None, pick_any: Option<u32> = Option<u32>.None, reject: Option<u32> = Option<u32>.None, mark: Option<u32> = Option<u32>.None, cstr_ops: VmCStrOps = VmCStrOps {}, harness_tape: Option<CellId> = Option<CellId>.None, harness_rng: Option<CellId> = Option<CellId>.None, alloc_floor: u64 = 0, step_floor: u64 = 0, copy_floor: u64 = 0, sched: Sched = Sched {} }
+ 
+ priv fn fiber_op_name(op: FiberOp) -> str {
+-    match op { FiberOp.Spawn => "spawn", FiberOp.Join => "join", FiberOp.Yield => "yield", FiberOp.Sleep => "sleep", FiberOp.Now => "now", FiberOp.Seed => "seed", FiberOp.ParkTimeout => "park_timeout" }
++    match op { FiberOp.Spawn => "spawn", FiberOp.Join => "join", FiberOp.Yield => "yield", FiberOp.Sleep => "sleep", FiberOp.Now => "now", FiberOp.Seed => "seed", FiberOp.ParkTimeout => "park_timeout", FiberOp.Width => "width", FiberOp.Unordered => "unordered" }
+ }
+ priv fn fiber_sym(op: FiberOp) -> compiler.SymbolHash {
+     compiler.symbol_hash(compiler.public_symbol("std.tasks.fiber_${fiber_op_name(op)}"))
+ }
+ /// Each fiber op's callee symbol in `FiberOp` order, hashed once when the compiler is built.
+-priv const FIBER_SYMS: [compiler.SymbolHash; 7] = [fiber_sym(FiberOp.Spawn), fiber_sym(FiberOp.Join), fiber_sym(FiberOp.Yield), fiber_sym(FiberOp.Sleep), fiber_sym(FiberOp.Now), fiber_sym(FiberOp.Seed), fiber_sym(FiberOp.ParkTimeout)]
++priv const FIBER_SYMS: [compiler.SymbolHash; 9] = [fiber_sym(FiberOp.Spawn), fiber_sym(FiberOp.Join), fiber_sym(FiberOp.Yield), fiber_sym(FiberOp.Sleep), fiber_sym(FiberOp.Now), fiber_sym(FiberOp.Seed), fiber_sym(FiberOp.ParkTimeout), fiber_sym(FiberOp.Width), fiber_sym(FiberOp.Unordered)]
+ 
+ /// Field and enum-variant names the VM reads/writes when materializing and syncing an
+ /// already-identified `std.Tape` struct. Struct identity itself comes from `compiler.STD_TAPE_NAME`
+@@ -128,6 +129,8 @@ priv fn fiber_op_for_sym(sym: compiler.SymbolHash) -> Option<FiberOp> {
+     if sym == syms[4] { return Option.Some(FiberOp.Now) }
+     if sym == syms[5] { return Option.Some(FiberOp.Seed) }
+     if sym == syms[6] { return Option.Some(FiberOp.ParkTimeout) }
++    if sym == syms[7] { return Option.Some(FiberOp.Width) }
++    if sym == syms[8] { return Option.Some(FiberOp.Unordered) }
+     Option<FiberOp>.None
+ }
+ 
+@@ -1446,6 +1449,7 @@ pub fn fiber_host(m: compiler.BirModule, mut fib: Fibers, op: FiberOp, dst: u32,
+             }
+             if child_lent != 0u64 { clk.lent_bytes = clk.lent_bytes + child_lent }
+             clk.fiber_tid = c + 1
++            if fib.sched.on { sched_spawn(mut fib.sched, c, id & FIBER_SLOT_MASK, fib.all[id & FIBER_SLOT_MASK].f.func) }
+             (id, true)
+         }
+         FiberOp.Join => {
+@@ -1453,12 +1457,15 @@ pub fn fiber_host(m: compiler.BirModule, mut fib: Fibers, op: FiberOp, dst: u32,
+             let arg = eval_bits(vals[0])?
+             fiber_ensure_main(mut fib)
+             let slot = arg & FIBER_SLOT_MASK; let gen = arg >> FIBER_GEN_SHIFT
+-            if slot == 0 || slot >= fib.all.len() || fib.gens[slot].to_u64() != gen || fib.all[slot].state is FiberState.Done || slot == c { (0, false) }
+-            else { fib.all[c].state = FiberState.Joining { fiber: slot.to_u32() }; (0, true) }
++            if slot == 0 || slot >= fib.all.len() || fib.gens[slot].to_u64() != gen || fib.all[slot].state is FiberState.Done || slot == c {
++                if fib.sched.on && slot != 0 && slot < fib.all.len() && slot != c { sched_after(mut fib.sched, slot, c) }
++                (0, false)
++            } else { fib.all[c].state = FiberState.Joining { fiber: slot.to_u32() }; (0, true) }
+         }
+         FiberOp.Yield => {
+             if vals.len() != 0 { fail Gap { what: "fiber_yield takes no arguments" } }
+             fiber_ensure_main(mut fib)
++            if fib.sched.on { sched_yield(mut fib.sched, c) }
+             (0, true)
+         }
+         FiberOp.Sleep => {
+@@ -1480,6 +1487,21 @@ pub fn fiber_host(m: compiler.BirModule, mut fib: Fibers, op: FiberOp, dst: u32,
+             fib.rng = fiber_rng_of(arg); let old = fib.now_ns; fib.now_ns = 0; fiber_rebase_sleepers(mut fib, old)
+             (0, false)
+         }
++        FiberOp.Width => {
++            if vals.len() != 0 { fail Gap { what: "fiber_width takes no arguments" } }
++            (if fib.sched.on { fib.sched.workers } else { 1 }, false)
++        }
++        FiberOp.Unordered => {
++            if vals.len() != 1 { fail Gap { what: "fiber_unordered takes one argument" } }
++            if fib.sched.on {
++                let raw = eval_bits(vals[0])?
++                if raw == 0 { fail Gap { what: "null atomic address" } }
++                let hi = raw >> 32
++                let id = if hi > 0 { heap_rt_slot_cell(h, hi - 1, raw & 4294967295u64)? } else { heap_exposed_cell(h, raw)? }
++                clk.sched_unordered.insert(id.raw)
++            }
++            (0, false)
++        }
+         FiberOp.ParkTimeout => {
+             if vals.len() != 3 { fail Gap { what: "fiber_park_timeout takes three arguments" } }
+             let raw = eval_bits(vals[0])?
+@@ -1493,12 +1515,13 @@ pub fn fiber_host(m: compiler.BirModule, mut fib: Fibers, op: FiberOp, dst: u32,
+             if cur != exp || timeout_ns == 0 { (0, false) }
+             else {
+                 fib.all[c].state = FiberState.Parked { cell: id.raw, wake_ns: .Some(fiber_deadline_after(fib.now_ns, timeout_ns)) }
++                if fib.sched.on { sched_busy(mut fib.sched) }
+                 clk.fiber_tid = c + 1
+                 (0, true)
+             }
+         }
+     }
+-    eval_put(mut f, di, move if op is .Spawn || op is .Now { Val.Bits { bits: answer } } else { Val.Unit })
++    eval_put(mut f, di, move if op is .Spawn || op is .Now || op is .Width { Val.Bits { bits: answer } } else { Val.Unit })
+     gives_way
+ }
+ 
+@@ -1602,13 +1625,21 @@ pub fn fiber_park(op: compiler.ParkOp, addr: u32, expected: Option<u32>, f: Eval
+ /// deadline goes with it.
+ pub fn fiber_act(mut fib: Fibers, act: FiberAct) -> bool {
+     match act {
+-        FiberAct.Park { cell } => { fib.all[fib.cur.to_u64()].state = FiberState.Parked { cell, wake_ns: Option.None }; true }
++        FiberAct.Visible { access } => { sched_stopped_at(mut fib.sched, fib.cur.to_u64(), access); true }
++        FiberAct.Park { cell } => { if fib.sched.on { sched_busy(mut fib.sched) }; fib.all[fib.cur.to_u64()].state = FiberState.Parked { cell, wake_ns: Option.None }; true }
+         FiberAct.Wake { cell, all } => {
+             let waiters: Vec<u64> = []
+             for i in 0..fib.all.len() { if fib.all[i].state is FiberState.Parked { cell: c, .. } && c == cell { waiters.push(i) } }
+             if waiters.len() == 0 { return false }
+-            if all { for w in waiters { fib.all[w].state = FiberState.Ready } }
+-            else { let k = fiber_draw(mut fib, waiters.len()); fib.all[waiters[k]].state = FiberState.Ready }
++            let cur = fib.cur.to_u64()
++            if fib.sched.on { sched_busy(mut fib.sched) }
++            if all {
++                for w in waiters { fib.all[w].state = FiberState.Ready; if fib.sched.on { sched_after(mut fib.sched, cur, w) } }
++            } else {
++                let k = if fib.sched.on { sched_waiter(mut fib.sched, cell, waiters.len()) } else { fiber_draw(mut fib, waiters.len()) }
++                fib.all[waiters[k]].state = FiberState.Ready
++                if fib.sched.on { sched_after(mut fib.sched, cur, waiters[k]) }
++            }
+             false
+         }
+     }
+@@ -1637,14 +1668,120 @@ pub fn fiber_finish(m: compiler.BirModule, mut fib: Fibers, f: EvalFrame, mut h:
+     }
+     fib.all[c].state = FiberState.Done
+     fib.all[c].f = eval_frame_with([], [], 0, 0); fib.all[c].stack = []; fib.all[c].chain = []; fib.all[c].step_chain = []; fib.all[c].copy_chain = []; fib.all[c].base = Option.None; fib.all[c].trace = TraceCursor {}
+-    if c > 0 { fib.free.push(std.Reverse.new(c.to_u32())) }
+-    for i in 0..fib.all.len() { if fib.all[i].state is FiberState.Joining { fiber } && fiber.to_u64() == c { fib.all[i].state = FiberState.Ready } }
++    // An explored run never reuses a slot: a fiber that took over another's would seem to follow it.
++    if c > 0 && !fib.sched.on { fib.free.push(std.Reverse.new(c.to_u32())) }
++    fiber_wake_joiners(mut fib, c)
++}
++
++/// Whoever joins fiber `c`, which has ended, is ready.
++priv fn fiber_wake_joiners(mut fib: Fibers, c: u64) {
++    for i in 0..fib.all.len() {
++        if fib.all[i].state is FiberState.Joining { fiber } && fiber.to_u64() == c {
++            fib.all[i].state = FiberState.Ready
++            if fib.sched.on { sched_after(mut fib.sched, c, i) }
++        }
++    }
++}
++
++/// The run's entry has returned while other fibers live: it is done, and they run to their ends, so
++/// that an operation they still had to do is seen by the race analysis.
++priv fn fiber_retire_main(mut fib: Fibers) -> bool {
++    let live = for i in 1..fib.all.len() { if !(fib.all[i].state is FiberState.Done) { break true } } else { false }
++    if live { fib.all[0].state = FiberState.Done }
++    live
++}
++
++/// `fiber_pick` while schedules are explored. A fiber with no visible operation pending runs first
++/// and without a choice; once all have stopped at one, the explorer chooses among them.
++priv fn fiber_pick_explored(mut fib: Fibers) -> Option<u32> {
++    fib.sched.go = false
++    let cur = fib.cur.to_u64()
++    loop {
++        if fib.all[cur].state is FiberState.Ready && fib.sched.pending[cur] is .None { return .Some(fib.cur) }
++        let ready: Vec<SchedReady> = []
++        for i in 0..fib.all.len() {
++            if !(fib.all[i].state is FiberState.Ready) { continue }
++            let .Some(access) = fib.sched.pending[i] else { return .Some(i.to_u32()) }
++            ready.push(SchedReady { fiber: i.to_u32(), access })
++        }
++        if ready.len() > 0 { return sched_choose(mut fib.sched, ready) }
++        if !fiber_wake_due(mut fib) { return .None }
++        sched_barrier(mut fib.sched)
++    }
++}
++
++/// Jumps the clock to the earliest deadline and readies every fiber due by then; false with none.
++priv fn fiber_wake_due(mut fib: Fibers) -> bool {
++    let due: Option<u64> = Option<u64>.None
++    for x in fib.all { if fiber_wake_ns(x.state) is Option.Some(wake_ns) && (due ?? std.u64.MAX) >= wake_ns { due = Option<u64>.Some(wake_ns) } }
++    let Option.Some(at) = due else { return false }
++    fib.now_ns = at
++    for i in 0..fib.all.len() { if fiber_wake_ns(fib.all[i].state) is Option.Some(wake_ns) && wake_ns <= at { fib.all[i].state = FiberState.Ready } }
++    true
++}
++
++/// The visible operation `op` is, and its cell; None for any other, or when the cell cannot be
++/// read, which `op` itself then reports.
++priv fn fiber_visible(m: compiler.BirModule, op: compiler.BirOp, f: EvalFrame, h: Heap) -> Option<SchedAccess> {
++    match op {
++        .AtomicLoad { target, .. } => {
++            if target is .Place { place } && fiber_tls_tid(m, f.func, place) { return .None }
++            fiber_visible_at(.Load, target, f, h)
++        }
++        .AtomicStore { target, .. } => fiber_visible_at(.Store, target, f, h)
++        .AtomicRmw { target, .. } => fiber_visible_at(.Rmw, target, f, h)
++        .AtomicCmpXchg { target, .. } => fiber_visible_at(.Rmw, target, f, h)
++        .Park { op: park, addr, .. } => fiber_visible_at(if park is .Wait { SchedOp.Park } else { SchedOp.Wake }, .Addr { addr }, f, h)
++        .RtAtomicLoadU64 { base, off, .. } => fiber_visible_rt(.Load, base, off, f, h)
++        .RtAtomicStoreU64 { base, off, .. } => fiber_visible_rt(.Store, base, off, f, h)
++        _ => .None
++    }
++}
++priv fn fiber_visible_at(op: SchedOp, target: compiler.AtomTarget, f: EvalFrame, h: Heap) -> Option<SchedAccess> {
++    try { .Some(SchedAccess { op, cell: eval_atom_cell(target, f, h)?.raw }) } catch { _ => .None }
++}
++priv fn fiber_visible_rt(op: SchedOp, base: u32, off: u32, f: EvalFrame, h: Heap) -> Option<SchedAccess> {
++    try { .Some(SchedAccess { op, cell: eval_rt_addr_cell(h, eval_bits(eval_reg(f, base)?)?, eval_bits(eval_reg(f, off)?)?)?.raw }) } catch { _ => .None }
++}
++
++/// The number that atomic cell `raw` holds.
++priv fn fiber_cell_word(h: Heap, raw: u32) -> Option<u64> {
++    try {
++        let (bits, _) = eval_atom_bits(heap_field(h, Val.Cell { id: CellId { raw } }, 1, 0)?, compiler.AtomWidth.U64)?
++        .Some(bits)
++    } catch { _ => .None }
++}
++
++/// The cell a timed park waits on.
++priv fn fiber_timed_park_at(vals: Vec<Val>, h: Heap, clk: EvalClock) -> Option<SchedAccess> {
++    if vals.len() != 3 { return .None }
++    try {
++        let raw = eval_bits(vals[0])?
++        if raw == 0 { return .None }
++        let hi = raw >> 32
++        let id = if hi > 0 { heap_rt_slot_cell(h, hi - 1, raw & 4294967295u64)? } else { heap_exposed_cell(h, raw)? }
++        if clk.sched_unordered.contains(id.raw) { .None } else { .Some(SchedAccess { op: .Park, cell: id.raw }) }
++    } catch { _ => .None }
++}
++
++/// The functions fiber `n` is in, innermost first. `f` and `stack` are the running fiber's.
++priv fn fiber_stack_funcs(fib: Fibers, n: u32, f: EvalFrame, stack: Vec<EvalResume>) -> Vec<u32> {
++    let k = n.to_u64()
++    if n == fib.cur { return fiber_funcs_of(f, stack) }
++    fiber_funcs_of(fib.all[k].f, fib.all[k].stack)
++}
++priv fn fiber_funcs_of(f: EvalFrame, stack: Vec<EvalResume>) -> Vec<u32> {
++    let out: Vec<u32> = [f.func]
++    let i = stack.len()
++    while i > 0 { i -= 1; out.push(stack[i].caller.func) }
++    out
+ }
+ 
+ /// The fiber to run next, drawn from the seed among the ready ones in id order. With none ready the
+ /// clock jumps to the earliest sleep or timed-park deadline and every fiber due by then wakes; None
+ /// when all are blocked.
+ pub fn fiber_pick(mut fib: Fibers) -> Option<u32> {
++    if fib.sched.on { return fiber_pick_explored(mut fib) }
+     let ready: Vec<u32> = []
+     for i in 0..fib.all.len() { if fib.all[i].state is FiberState.Ready { ready.push(i.to_u32()) } }
+     if ready.len() == 0 {
+diff --git a/compiler/runner/explore.blood b/compiler/runner/explore.blood
+new file mode 100644
+index 0000000..ef5bec2
+--- /dev/null
++++ b/compiler/runner/explore.blood
+@@ -0,0 +1,231 @@
++/// `blood test --explore`: runs one test under every schedule of its fibers that could make a
++/// difference (`compiler/eval/schedule.blood`), and says how much of that space the answer covers.
++namespace blood.runner;
++
++/// What `--explore` was asked for. `token` replays the one schedule it names instead.
++pub struct ExplorePlan {
++    pub workers: u64 = EXPLORE_WORKERS
++    pub preemptions: Option<u64> = .None
++    pub max_schedules: u64 = EXPLORE_MAX_SCHEDULES
++    pub token: Option<ScheduleToken> = .None
++}
++
++/// Workers a data-parallel loop gets by default: the fewest that can interleave.
++pub const EXPLORE_WORKERS: u64 = 2
++pub const EXPLORE_MAX_SCHEDULES: u64 = 100_000
++/// `Tasks` gives every worker its own bit of one word.
++pub const EXPLORE_WORKERS_MAX: u64 = 64
++
++/// One schedule of one case, as `--schedule` takes it. `print` is `sched_print` of the run.
++pub struct ScheduleToken { pub seed: u64, pub workers: u64, pub print: u32, pub steps: Vec<blood.eval.SchedStep> }
++
++/// `sched1_<seed>_<workers>_<print>_<runs>`, where a run `F` or `FxN` is `N` operations of fiber
++/// `F` in a row, `F-W` one that woke waiter `W`, and runs are joined by dots.
++pub fn ScheduleToken.show(t: ScheduleToken) -> str {
++    let out = "sched1_${t.seed}_${t.workers}_${t.print}_"
++    let i: u64 = 0
++    while i < t.steps.len() {
++        let st = t.steps[i]
++        let n: u64 = 1
++        while i + n < t.steps.len() && t.steps[i + n] == st { n += 1 }
++        if i > 0 { out.push(".") }
++        out.push("${st.fiber}")
++        if st.pick > 0 { out.push("-${st.pick}") }
++        if n > 1 { out.push("x${n}") }
++        i += n
++    }
++    out
++}
++
++priv fn token_u64(raw: str) -> Option<u64> {
++    let n: Option<u64> = try std.num.parse_u64(raw)
++    n
++}
++
++priv fn token_u32(raw: str) -> Option<u32> {
++    let n = token_u64(raw) ?? return .None
++    if n > std.u32.MAX.to_u64() { .None } else { .Some(n.to_u32()) }
++}
++
++/// Longest schedule a token may spell out.
++priv const TOKEN_MAX_STEPS: u64 = 1_000_000
++
++pub fn ScheduleToken.read(raw: str) -> Option<ScheduleToken> {
++    let parts = raw.split("_")
++    if parts.len() != 5 || parts[0] != "sched1" { return .None }
++    let seed = token_u64(parts[1]) ?? return .None
++    let workers = token_u64(parts[2]) ?? return .None
++    if workers == 0 || workers > EXPLORE_WORKERS_MAX { return .None }
++    let print = token_u32(parts[3]) ?? return .None
++    let steps: Vec<blood.eval.SchedStep> = []
++    if parts[4] != "" {
++        for run in parts[4].split(".") {
++            let times = run.split("x")
++            if times.len() > 2 { return .None }
++            let n: u64 = if times.len() == 2 { token_u64(times[1]) ?? return .None } else { 1 }
++            if n == 0 || n > TOKEN_MAX_STEPS - steps.len() { return .None }
++            let who = times[0].split("-")
++            if who.len() > 2 { return .None }
++            let fiber = token_u32(who[0]) ?? return .None
++            let pick: u32 = if who.len() == 2 { token_u32(who[1]) ?? return .None } else { 0 }
++            for _ in 0..n { steps.push(blood.eval.SchedStep { fiber, pick }) }
++        }
++    }
++    .Some(ScheduleToken { seed, workers, print, steps })
++}
++
++/// How many schedules ran to their ends, how many stopped because others cover them, and the most
++/// visible operations one of them had.
++priv struct ExploreTally { ran: u64 = 0, covered: u64 = 0, too_long: u64 = 0, longest: u64 = 0, fibers: u64 = 0 }
++
++priv fn ExploreTally.note(mut n: ExploreTally, s: blood.eval.Sched) {
++    n.longest = std.num.max(n.longest, s.events.len())
++    n.fibers = std.num.max(n.fibers, s.entries.len())
++}
++
++/// Runs every case of `t` under `plan`, stopping at the first schedule that fails.
++fn observe_explored(mut out: TestObservation, t: SelectedTest, plan: ExplorePlan, m: compiler.BirModule, mut ix: blood.eval.TestIndex, budget: blood.eval.Budget, names: Map<compiler.SymbolHash, str>) -> Option<blood.eval.TraceCapture> {
++    if t.prop is .Some { out.stop = .Gap; out.detail = "--explore takes a test or a (seed: u64) test, not a prop"; return .None }
++    if plan.token is .Some(token) { return explore_replay(mut out, t, token, m, mut ix, budget, names) }
++    let all = ExploreTally {}
++    let whole = true
++    let sched = blood.eval.sched_new(plan.workers, plan.preemptions)
++    for i in 0..t.span.count {
++        let seed = t.span.start + i
++        sched = blood.eval.sched_new(plan.workers, plan.preemptions)
++        loop {
++            if all.ran + all.covered + all.too_long >= plan.max_schedules { whole = false; break }
++            let (timed, cap) = explore_once(t, move sched, seed, m, mut ix, budget)
++            sched = std.mem.replace<blood.eval.Sched>(mut cap.sched, blood.eval.Sched {})
++            all.note(sched)
++            if sched.stop is .Some(why) {
++                match why {
++                    .Covered => all.covered += 1
++                    .TooLong => all.too_long += 1
++                    .Drift => { out.stop = .Drift; out.seed = .Some(seed); out.detail = "one schedule gave two different runs after ${all.ran} schedules: the test depends on something the VM does not control"; return .None }
++                }
++            } else {
++                let failed = explore_failure(mut out, timed, t.limit_ms)
++                if out.stop is .Gap { return .None }
++                all.ran += 1
++                if failed {
++                    out.ran = i + 1
++                    let token = ScheduleToken { seed, workers: plan.workers, print: blood.eval.sched_print(sched), steps: blood.eval.sched_steps(sched) }
++                    out.detail = "violated on schedule ${all.ran + all.covered + all.too_long} by ${out.detail}"
++                    return explore_explain(mut out, t, token, m, mut ix, budget, names)
++                }
++            }
++            if !blood.eval.sched_next(mut sched) { break }
++        }
++        out.ran = i + 1
++        if sched.clipped || sched.held_back { whole = false }
++        if !whole && all.ran + all.covered + all.too_long >= plan.max_schedules { out.ran = t.span.count; break }
++    }
++    out.detail = explore_summary(plan, all, whole && all.too_long == 0, sched.held_back)
++    .None
++}
++
++priv fn explore_summary(plan: ExplorePlan, n: ExploreTally, whole: bool, held_back: bool) -> str {
++    let s = if whole { "proved" } else { "bounded" }
++    s.push(": no failure in ${n.ran} schedules (${n.covered} more cut short as covered), at most ${n.longest} operations by ${n.fibers} fibers, ${plan.workers} workers, sequentially consistent memory")
++    if whole { return s }
++    let why: Vec<str> = []
++    if n.ran + n.covered + n.too_long >= plan.max_schedules { why.push("stopped at --max-schedules ${plan.max_schedules}") }
++    if plan.preemptions is .Some(k) { why.push("schedules with more than ${k} preemptions were left out") }
++    if n.too_long > 0 { why.push("${n.too_long} schedules never ended") }
++    if held_back { why.push("a fiber that kept yielding was made to wait") }
++    s.push("; not a proof: ${std.text.join(why, ", ")}")
++    s
++}
++
++priv fn explore_once(t: SelectedTest, move sched: blood.eval.Sched, seed: u64, m: compiler.BirModule, mut ix: blood.eval.TestIndex, budget: blood.eval.Budget) -> (blood.eval.TimedTestVerdict, blood.eval.TraceCapture) {
++    blood.eval.sched_begin(mut sched)
++    let explain = sched.explain
++    let cap = blood.eval.TraceCapture { keep_frames: explain, sched: move sched }
++    let (words, tape) = match selected_words(t, .Default, seed) {
++        .Ok(pair) => pair
++        .Err(what) => return (.Finished { verdict: .Gap { what } }, move cap)
++    }
++    cap.tape = tape
++    let cov = blood.eval.EdgeCoverage {}
++    let timed = blood.eval.eval_selected_case(m, mut ix, words, blood.eval.FIBER_SEED, budget, vm_target_os(t.target), mut cap, mut cov, t.limit_ms)
++    (move timed, move cap)
++}
++
++/// Puts what went wrong in `out`; false when the test passed.
++priv fn explore_failure(mut out: TestObservation, timed: blood.eval.TimedTestVerdict, limit_ms: u64) -> bool {
++    let .Finished { verdict } = timed else {
++        out.stop = .Timeout
++        out.detail = "one schedule passed ${limit_ms} ms"
++        return true
++    }
++    match verdict {
++        .Pass { steps } => { out.steps = out.steps.wrapping_add(steps); false }
++        .Gap { what } => { out.stop = .Gap; out.detail = what.clone(); false }
++        .Errored { .. } => { out.stop = .Failed; out.detail = "the test returned an error"; true }
++        .Fail { kind, detail, .. } => {
++            if !vm_trap_final(kind) { out.stop = .Gap; out.detail = "the VM stopped without a verdict (trap ${compiler.trap_code(kind)})"; return false }
++            out.stop = .Failed
++            out.detail = if detail == "" { compiler.trap_name(kind) } else { "${compiler.trap_name(kind)}: $detail" }
++            true
++        }
++    }
++}
++
++/// Runs the schedule of `token` again, now keeping call stacks, and writes it out below the detail.
++priv fn explore_explain(mut out: TestObservation, t: SelectedTest, token: ScheduleToken, m: compiler.BirModule, mut ix: blood.eval.TestIndex, budget: blood.eval.Budget, names: Map<compiler.SymbolHash, str>) -> Option<blood.eval.TraceCapture> {
++    let sched = blood.eval.sched_new(token.workers, .None)
++    sched.explain = true
++    sched.replay = .Some(token.steps.clone())
++    let (_, cap) = explore_once(t, move sched, token.seed, m, mut ix, budget)
++    let run = std.mem.replace<blood.eval.Sched>(mut cap.sched, blood.eval.Sched {})
++    explore_trace(mut out.detail, m, run, names)
++    if !(t.abi.kind is .Single) { out.seed = .Some(token.seed) }
++    out.rerun = "blood test ${sim_shell_arg(t.name)} --explore --schedule ${token.show()}"
++    .Some(move cap)
++}
++
++priv fn explore_replay(mut out: TestObservation, t: SelectedTest, token: ScheduleToken, m: compiler.BirModule, mut ix: blood.eval.TestIndex, budget: blood.eval.Budget, names: Map<compiler.SymbolHash, str>) -> Option<blood.eval.TraceCapture> {
++    let sched = blood.eval.sched_new(token.workers, .None)
++    sched.replay = .Some(token.steps.clone())
++    let (timed, cap) = explore_once(t, move sched, token.seed, m, mut ix, budget)
++    let run = std.mem.replace<blood.eval.Sched>(mut cap.sched, blood.eval.Sched {})
++    out.ran = t.span.count
++    if run.stop is .Some || run.events.len() != token.steps.len() || blood.eval.sched_print(run) != token.print {
++        out.stop = .Drift
++        out.detail = "the schedule no longer fits the test: it was recorded from different code"
++        return .None
++    }
++    if explore_failure(mut out, timed, t.limit_ms) {
++        out.detail = "violated on the given schedule by ${out.detail}"
++        return explore_explain(mut out, t, token, m, mut ix, budget, names)
++    }
++    if out.stop is .Complete { out.detail = "the given schedule passes" }
++    .None
++}
++
++/// Every visible operation of `run` that the test's own code asked for, one line each. Those of the
++/// task runtime are only counted, unless there is nothing else.
++priv fn explore_trace(mut text: str, m: compiler.BirModule, run: blood.eval.Sched, names: Map<compiler.SymbolHash, str>) {
++    let cells: Vec<u32> = []
++    let quiet: u64 = 0
++    text.push("\n  schedule:")
++    for e in run.events {
++        let cell = blood.eval.sched_cell_name(mut cells, e.access.cell)
++        let who = "fiber ${e.fiber}"
++        let site = Option<str>.None
++        for fnc in e.funcs {
++            let full = sim_fn_name_in(m, fnc, names)
++            let name = full.split("#")[0].clone()
++            if !name.starts_with("std.") { site = .Some(name); break }
++            // What the runtime does for itself, even under a caller's frame, is not the caller's.
++            if name.starts_with("std.tasks.") || name.starts_with("std.rt.scope") { break }
++        }
++        let .Some(at) = site else { quiet += 1; continue }
++        if quiet > 0 { text.push("\n    ... ${quiet} by the task runtime"); quiet = 0 }
++        let what = match e.access.op { .Load => "load", .Store => "store", .Rmw => "update", .Park => "park on", .Wake => "wake" }
++        let saw = match e.value { .Some(v) => if e.access.op is .Load { " -> ${v}" } else if e.access.op is .Park | .Wake { "" } else { " <- ${v}" }, .None => "" }
++        text.push("\n    $who: $what cell ${cell}${saw}  in $at")
++    }
++    if quiet > 0 { text.push("\n    ... ${quiet} by the task runtime") }
++}
+diff --git a/compiler/runner/explore_tests.blood b/compiler/runner/explore_tests.blood
+new file mode 100644
+index 0000000..de66b8d
+--- /dev/null
++++ b/compiler/runner/explore_tests.blood
+@@ -0,0 +1,27 @@
++/// Schedule tokens: what `--explore` prints is what `--schedule` reads.
++namespace blood.runner.tests;
++
++priv fn token(runs: Vec<(u32, u32, u64)>) -> blood.runner.ScheduleToken {
++    let steps: Vec<blood.eval.SchedStep> = []
++    for (fiber, pick, n) in runs { for _ in 0..n { steps.push(blood.eval.SchedStep { fiber, pick }) } }
++    blood.runner.ScheduleToken { seed: 7, workers: 3, print: 99, steps }
++}
++
++test "a token names the choices, runs shortened" {
++    assert token([(0, 0, 10), (1, 0, 1), (3, 2, 1), (3, 0, 2)]).show() == "sched1_7_3_99_0x10.1.3-2.3x2"
++    assert token([]).show() == "sched1_7_3_99_"
++}
++
++test "a token reads back as it was" (seed: u64) {
++    let runs: Vec<(u32, u32, u64)> = []
++    for i in 0..seed { runs.push((((i * 5 + seed) % 4).to_u32(), (i % 3).to_u32(), i % 4 + 1)) }
++    let t = token(runs)
++    let back = blood.runner.ScheduleToken.read(t.show())
++    assert back is .Some(b) && b.seed == 7 && b.workers == 3 && b.print == 99 && b.steps == t.steps
++}
++
++test "a malformed token is refused" {
++    for raw in ["", "sched1", "sched2_0_2_1_0", "sched1_0_0_1_0", "sched1_0_65_1_0", "sched1_0_2_1", "sched1_0_2_1_x", "sched1_0_2_1_0x0", "sched1_0_2_1_0..1", "sched1_0_2_1_0x9999999", "sched1_0_2_1_4294967296", "sched1_0_2_1_0-1-2", "sched1_0_2_4294967296_0"] {
++        assert blood.runner.ScheduleToken.read(raw) is .None
++    }
++}
+diff --git a/compiler/runner/selected_test_exec.blood b/compiler/runner/selected_test_exec.blood
+index 80464b0..783c715 100644
+--- a/compiler/runner/selected_test_exec.blood
++++ b/compiler/runner/selected_test_exec.blood
+@@ -27,6 +27,7 @@ pub enum CaseSource {
+     Seeds(SimSpan)
+     Replay(std.tape.Replay)
+     Search(FuzzGuidedPlan)
++    Explore(ExplorePlan)
+ }
+ 
+ /// Default deterministic probe budget for automatic ShortLex tape shrinking on `prop` tests.
+@@ -138,10 +139,11 @@ fn selected_span(name: str, abi: blood.query.TestCasePlan, source: CaseSource, p
+                 if plan.runs == 0 { fail TestUnavailable { why: "empty or overflowing case span" } }
+                 SimSpan { start: plan.seed, count: plan.runs }
+             }
++            .Explore(_) => fail TestUnavailable { why: "--explore takes a test or a (seed: u64) test, not a prop" }
+         }
+     } else {
+         let .SeedRing { ring, widths } = abi.kind else {
+-            if abi.has_tape || !(source is .Default) { fail TestUnavailable { why: "not a seeded test" } }
++            if abi.has_tape || !(source is .Default | .Explore) { fail TestUnavailable { why: "not a seeded test" } }
+             return SimSpan { start: 0, count: 1 }
+         }
+         if ring != blood.query.TEST_SEED_RING_LEN || (for w in widths { if w == 0 { break true } } else { false }) {
+@@ -149,6 +151,7 @@ fn selected_span(name: str, abi: blood.query.TestCasePlan, source: CaseSource, p
+         }
+         let span = match source {
+             .Default => SimSpan { start: 0, count: ring }
++            .Explore(plan) => if plan.token is .Some(token) { SimSpan { start: token.seed, count: 1 } } else { SimSpan { start: 0, count: ring } }
+             .Seeds(s) => s
+             .Replay(w) => {
+                 if w.suite != name { fail TestUnavailable { why: "replay suite mismatch" } }
+@@ -164,20 +167,23 @@ fn selected_span(name: str, abi: blood.query.TestCasePlan, source: CaseSource, p
+     }
+ }
+ 
+-priv fn requires_native(tier: blood.query.TestTier, process: bool, abi: blood.query.TestCasePlan) -> bool {
++/// That a cone may reach the host is a guess from its call graph, and any dependency with C code
++/// spoils it. Exploring asks for the VM by name, and a host call that a run does make is a gap.
++priv fn requires_native(p: TestPolicy, tier: blood.query.TestTier, process: bool, abi: blood.query.TestCasePlan) -> bool {
++    if p.source is .Explore { return false }
+     (tier is .HostEffectful && !abi.runs_in_vm()) || (process && !abi.uses_fibers)
+ }
+ 
+ fn selected_engine(p: TestPolicy, abi: blood.query.TestCasePlan, tier: blood.query.TestTier, process: bool, span: SimSpan) -> TestEngine fails { TestUnavailable } {
+     if p.trace && (span.count != 1 || p.source is .Search) { fail TestUnavailable { why: "trace requires one case; use --seeds START:1" } }
+-    let vm = abi.vm_only() || p.trace || p.source is .Search
++    let vm = abi.vm_only() || p.trace || p.source is .Search | .Explore
+     let release = p.effective_release()
+     let guarded = p.effective_guard().enabled()
+     let san_enabled = p.sanitizer.is_enabled()
+     if guarded && !p.sanitizer.is_compatible_with_guard() {
+         fail TestUnavailable { why: "sanitizers cannot combine with page-guarded heap mode" }
+     }
+-    let host = requires_native(tier, process, abi)
++    let host = requires_native(p, tier, process, abi)
+     let native = host || p.sanitized || san_enabled
+     if (native || release || guarded || p.engine is .Native) && (vm || p.engine is .Vm) {
+         let why = if host { "host effects require native execution" }
+@@ -239,7 +245,7 @@ pub fn resolve_selected_test_row(name: str, id: blood_core.DefId, target: str, m
+ /// runs them in its worker child and arm64 uses the signed snapshot.
+ pub fn direct_native_eligible(t: SelectedTest, p: TestPolicy) -> bool {
+     t.engine is .Native && !t.effective_release() && !t.effective_guard().enabled() && !t.sanitizer.is_enabled() && !p.sanitizer.is_enabled() && !t.abi.vm_only() && !t.abi.uses_fibers && !p.trace &&
+-        !(p.source is .Search) && !(p.source is .Replay) && t.span.count > 0
++        !(p.source is .Search | .Explore) && !(p.source is .Replay) && t.span.count > 0
+ }
+ 
+ /// A direct backend or JIT was explicitly requested and the direct image declined. That is a
+@@ -1188,7 +1194,7 @@ fn vm_timeout(mut out: TestObservation, t: SelectedTest, p: TestPolicy, seed: u6
+             out.original = std.tape.replay_token(t.name, seed, w.draws)
+             out.rerun = format_timeout_rerun_scoped("blood test --replay ${sim_shell_arg(out.original)} --engine vm$tf", t.name, t.limit_ms)
+         }
+-        .Search(_) => {
++        .Search(_) | .Explore(_) => {
+             out.rerun = format_timeout_rerun_scoped("blood test ${sim_shell_arg(t.name)} --fuzz ${out.ran} --engine vm$tf", t.name, t.limit_ms)
+         }
+         _ => {
+@@ -1349,7 +1355,7 @@ pub fn observe_selected_vm(prog: blood.query.ClosedBundle, t: SelectedTest, p: T
+ /// (`compiler/conduct/stage_cone.blood`), so this is the function that name must denote.
+ pub fn vm_routes(prog: blood.query.ClosedBundle, t: SelectedTest, p: TestPolicy) -> TestObservation {
+     let gap = TestObservation { engine: .Vm, stop: .Gap }
+-    if !matches_singleton_test(prog, t) || requires_native(t.cone.tier, t.process, t.abi) || !(t.engine is .Vm) || t.span.count == 0 {
++    if !matches_singleton_test(prog, t) || requires_native(p, t.cone.tier, t.process, t.abi) || !(t.engine is .Vm) || t.span.count == 0 {
+         return TestObservation { detail: "invalid VM test plan", ..gap }
+     }
+     if prog.const_trap is .Trapped { return TestObservation { detail: "constant trap requires native dispatch", ..gap } }
+@@ -1357,7 +1363,7 @@ pub fn vm_routes(prog: blood.query.ClosedBundle, t: SelectedTest, p: TestPolicy)
+     let ix = blood.eval.test_index_gapped(vt.module, vt.gaps)
+     let entries = vm_test_entries_in(ix, closed_test_symbols(prog))
+     let entry = (if entries.len() == 1 { entries[0] } else { Option<u32>.None }) ?? return TestObservation { detail: "VM entry not found", ..gap }
+-    if vt.gaps.len() > 0 && !t.abi.uses_fibers && vm_gap_tainted(prog, vt) != [false] {
++    if vt.gaps.len() > 0 && !t.abi.uses_fibers && !(p.source is .Explore) && vm_gap_tainted(prog, vt) != [false] {
+         return TestObservation { detail: "reaches a function the VM left as a gap", ..gap }
+     }
+     if t.abi.kind is .SeedRing { widths, .. } {
+@@ -1366,7 +1372,10 @@ pub fn vm_routes(prog: blood.query.ClosedBundle, t: SelectedTest, p: TestPolicy)
+     }
+     let max_steps = vm_step_budget(t, p, prog.units.len())
+     let out = TestObservation { engine: .Vm, stop: .Complete }
+-    let captured = observe_vm_cases_raw(mut out, t, p, vt.module, mut ix, blood.eval.Budget { max_steps, max_allocs: VM_TEST_ALLOCS })
++    let budget = blood.eval.Budget { max_steps, max_allocs: VM_TEST_ALLOCS }
++    let captured = if p.source is .Explore(plan) {
++        observe_explored(mut out, t, plan, vt.module, mut ix, budget, sim_bundle_fn_names(prog))
++    } else { observe_vm_cases_raw(mut out, t, p, vt.module, mut ix, budget) }
+     if captured is .Some(cap) { observe_trace_in(mut out, vt.module, cap, sim_bundle_fn_names(prog)) }
+     out
+ }
+diff --git a/docs/guide/testing.md b/docs/guide/testing.md
+index 5777f33..b08b13c 100644
+--- a/docs/guide/testing.md
++++ b/docs/guide/testing.md
+@@ -35,6 +35,7 @@ test "rt" (seed: u64) { provide { std.sys.MemFs } { assert round_trip()? == "hi"
+ | `-k TEXT`, `--list` | Name filter; list only. |
+ | `--seeds START:COUNT`, `--seed S` | Sweep (`--seeds COUNT` = `0:COUNT`); refuses named plain tests; not with `--fuzz`/`--replay`. |
+ | `--fuzz N\|Ns` | VM candidate (N) or timed (Ns) search. |
++| `--explore` | Run a test under every schedule of its fibers that could differ (VM, sequentially consistent memory). `--workers N` (2) sets the width of parallel loops; `--max-preemptions N` and `--max-schedules N` (100000) bound the search; `--schedule sched1_...` replays a failing one. |
+ | `--replay TOKEN` | Replay a `bt1_` token. |
+ | `--engine vm\|native` | Tape parameters and fibers need `vm`. `--dev` (-O0, default), `--release` (-O3), or `--guard` (rejects `--fuzz`). |
+ | `--trace TEST\|TOKEN` | One VM case (seeded TEST: `--seed S`): verdict, frames, last 256 events. |
+diff --git a/std/tasks.blood b/std/tasks.blood
+index a52a8f6..8e59185 100644
+--- a/std/tasks.blood
++++ b/std/tasks.blood
+@@ -1658,8 +1658,12 @@ priv fn det_take_slot(frame: ScopeFrame, cap: u64) {
+ /// `Task` via `det_task_done` so `flow_task_holders` still tracks borrows at `Tasks.fork` callers
+ /// without tripping `impl_op_unlisted_escape` on an inner `Task`-returning helper call.
+ priv fn det_fork_id(frame: ScopeFrame, job: || -> ()) -> u64 {
++    // A fork uses its number only where there are no fibers.
++    fiber_unordered(cell_addr(frame.task_seq))
+     let seq = cell_add(frame.task_seq, 1u64, std.sync.Ordering.AcqRel) + 1u64
+     let cap: u64 = frame.max_concurrency ?? 0u64
++    // Without a cap nothing reads `live` but the exit, which waits for every child in any order.
++    if cap == 0u64 { fiber_unordered(cell_addr(frame.live)) }
+     if cap > 0u64 { det_take_slot(frame, cap) } else { let _ = cell_add(frame.live, 1u64, std.sync.Ordering.AcqRel) }
+     let live_addr = cell_addr(frame.live)
+     let tracked = std.rt.task_tls_read(std.sync.TLS_EXPORT_DEPTH) != 0u64
+@@ -1864,6 +1868,13 @@ pub fn fiber_sleep(ns: u64) { let _ = ns }
+ pub fn fiber_now() -> u64 { 0u64 }
+ /// Seeds the VM's schedule: one seed replays one interleaving.
+ pub fn fiber_seed(seed: u64) { let _ = seed }
++/// How many workers a data-parallel loop may use on the VM's fibers: 1, unless `blood test --explore`
++/// is exploring schedules, which asks for more so that workers have something to interleave.
++pub fn fiber_width() -> u64 { 1u64 }
++/// Tells `blood test --explore` that no program can observe the order of the operations on the atomic
++/// at `addr`, so that it does not run every order of them. Only the task runtime may say so, of its
++/// own counters; said wrongly, it hides schedules.
++pub fn fiber_unordered(addr: u64) { let _ = addr }
+ /// Virtual time: `now` and `wall` read the VM's clock (the Unix epoch plus its nanoseconds),
+ /// the zone is UTC, and a sleep parks the fiber on the VM's clock instead of the machine's.
+ pub layer SimClock: std.sys.Clock {
+@@ -1874,7 +1885,7 @@ pub layer SimClock: std.sys.Clock {
+ }
+ 
+ /// Pure deterministic seeded scheduler layer; runs in the BIR VM with `TestPurity.Pure`, each fork
+-/// a fiber. Natively, forks run inline on the calling thread; `width()` is always `1` and
++/// a fiber. Natively, forks run inline on the calling thread; `width()` is [[fiber_width]] and
+ /// `carrier_limit()` is always [[std.rt.POOL_SLOTS]] (64).
+ pub layer std.tasks.Tasks.Deterministic: Tasks {
+     fn scope_enter(parent: CancelToken, max_concurrency: std.Option<u64>) -> ScopeFrame { det_scope_enter(parent, max_concurrency, 0x9e3779b97f4a7c15u64) }
+@@ -1887,7 +1898,7 @@ pub layer std.tasks.Tasks.Deterministic: Tasks {
+     fn cancel(token: CancelToken) { det_cancel(token) }
+     fn is_cancelled(token: CancelToken) -> bool { det_is_cancelled(token) }
+     fn yield_now(frame: ScopeFrame) -> u64 { det_yield(frame) }
+-    fn width() -> u64 { 1u64 }
++    fn width() -> u64 { fiber_width() }
+     fn carrier_limit() -> u64 { std.rt.POOL_SLOTS }
+ }
+ 
+@@ -1926,7 +1937,7 @@ pub layer PoolTasks: Tasks {
+     fn cancel(token: CancelToken) { if std.rt.fibers_active() { det_cancel(token) } else { native_cancel(token) } }
+     fn is_cancelled(token: CancelToken) -> bool { det_is_cancelled(token) }
+     fn yield_now(frame: ScopeFrame) -> u64 { if std.rt.fibers_active() { det_yield(frame) } else { std.rt.pool_yield_now(); det_yield_rng(frame) } }
+-    fn width() -> u64 { if std.rt.fibers_active() { 1u64 } else { provide { std.os.Libc } { std.rt.pool_width() } } }
++    fn width() -> u64 { if std.rt.fibers_active() { fiber_width() } else { provide { std.os.Libc } { std.rt.pool_width() } } }
+     fn carrier_limit() -> u64 { if std.rt.fibers_active() { std.rt.POOL_SLOTS } else { provide { std.os.Libc } { std.rt.pool_carrier_limit() } } }
+ }
+ /// A packed live word's child count (the high half tags a waiting thread, [[std.rt.pool_park_on]]).
+@@ -2201,7 +2212,7 @@ pub layer std.rt.OffPoolTasks: Tasks {
+     fn cancel(token: CancelToken) { if std.rt.fibers_active() { det_cancel(token) } else { native_cancel(token) } }
+     fn is_cancelled(token: CancelToken) -> bool { det_is_cancelled(token) }
+     fn yield_now(frame: ScopeFrame) -> u64 { det_yield(frame) }
+-    fn width() -> u64 { if std.rt.fibers_active() { 1u64 } else { std.rt.blocking_width() } }
++    fn width() -> u64 { if std.rt.fibers_active() { fiber_width() } else { std.rt.blocking_width() } }
+     fn carrier_limit() -> u64 { if std.rt.fibers_active() { std.rt.POOL_SLOTS } else { std.rt.blocking_width() } }
+ }
+ 
+@@ -2835,6 +2846,8 @@ pub fn par_for_chunks_mut<T: std.Portable>(mut items: [T], chunk_len: u64, f: |u
+     let next_addr = cell_addr(next)
+     let started = ScopeCell { cell: 0u64 }
+     let started_at = cell_addr(started)
++    // Each worker claims a bit of its own, and they are read together once all have ended.
++    fiber_unordered(started_at)
+     let frame = Tasks.scope_enter(parent, .None)
+     frame.on_exit = .Drain
+     let dispatch = Tasks.token(frame)

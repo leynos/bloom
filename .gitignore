@@ -1,0 +1,4 @@
+.blood/
+.deps/
+image_out/
+__pycache__/

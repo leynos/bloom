@@ -1,0 +1,69 @@
+# Bloom
+
+Bloom is a proof of concept of [Loom](https://github.com/tokio-rs/loom) for
+[Blood](https://github.com/anomalyco/blood). It runs a concurrent test under
+every schedule of its tasks that could make a difference, and either finds one
+that fails or reports that none does.
+
+It is a patch to Blood 0.0.22 rather than a library. Tests need no special
+types: whatever runs on `std.tasks` and `std.sync` can be explored as it is.
+
+## Use
+
+```bash
+make build                                 # fetch, patch and build Blood
+cd litmus                                  # or any other Blood package
+../bin/bloom test . --explore              # explore every test
+../bin/bloom test . --explore --max-preemptions 2
+```
+
+| Option                | Meaning                                              |
+| --------------------- | ---------------------------------------------------- |
+| `--explore`           | Run each test under every schedule that could differ |
+| `--workers N`         | Width of parallel loops, 2 unless given              |
+| `--max-preemptions N` | Leave out schedules that preempt more than `N` times |
+| `--max-schedules N`   | Stop after `N` schedules, 100000 unless given        |
+| `--schedule TOKEN`    | Replay the one schedule that a failure printed       |
+
+Start with no bound. If a test hits `--max-schedules`, switch to
+`--max-preemptions 1` or `2` rather than raising the cap: a search that is cut
+short has only varied the ends of its runs, while a bounded one covers every
+place where a few switches could go wrong.
+
+A test ends in one of these verdicts:
+
+- **proved**: every distinguishable schedule ran, and none failed.
+- **bounded**: none failed, but some were left out. The report says why.
+- **violated**: a schedule failed. The report lists its atomic operations, and
+  gives a command to replay it.
+
+## How it works
+
+Blood's virtual machine already runs tasks as fibers. With `--explore`, a fiber
+stops before each atomic operation, park and wake, and an explorer chooses which
+one goes next. Each schedule runs the test again from the start.
+
+Without a preemption bound, the explorer uses dynamic partial-order reduction
+with sleep sets, so two orders of independent operations count as one. With a
+bound the reduction is off, because it could discard the only representative
+that fits in the bound.
+
+The explorer's unit test compares it with brute force on random small programs:
+both must see the same outcomes.
+
+## What a proof does not cover
+
+- **Weak memory.** Memory is sequentially consistent, whatever ordering the code
+  asks for. A bug that needs `Relaxed` to misbehave is not found.
+- **Other inputs.** A proof is about one test, its seeds and its worker count.
+- **Data races on plain memory.** Bloom relies on Blood's ownership rules to
+  exclude them.
+- **Spurious wake-ups**, which never happen here.
+- **Time.** The clock moves only when no task can run.
+- **The task runtime's own counters.** For a scope without a concurrency limit,
+  the runtime declares that the order of its bookkeeping cannot be observed.
+
+## Development
+
+`make all` runs every gate. Edit Blood in `.deps/blood-src`, then run
+`make patch` to record the change in `patches/explore.patch`.

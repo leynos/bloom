@@ -1,0 +1,186 @@
+/// Known answers for `blood test --explore`. Each `BUG` test asserts that something reachable never
+/// happens, so a schedule must be found that violates it; the others hold on every schedule.
+namespace litmus;
+
+/// Adds one the wrong way: another fiber can write between the load and the store.
+priv fn bump_torn(c: std.sync.Atomic<u64>) {
+    let old = c.load(.Relaxed)
+    c.store(old + 1, .Relaxed)
+}
+
+priv fn bump(c: std.sync.Atomic<u64>) { let _ = c.fetch_add(1, .Relaxed) }
+
+test "BUG lost update" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let c = std.sync.Atomic.new(0u64)
+        scope {
+            let a = fork { bump_torn(c) }
+            let b = fork { bump_torn(c) }
+            std.tasks.Task.join_ok(move a)
+            std.tasks.Task.join_ok(move b)
+        }
+        assert c.load(.Relaxed) == 2
+    }
+}
+
+test "atomic increments are not lost" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let c = std.sync.Atomic.new(0u64)
+        scope {
+            let a = fork { bump(c) }
+            let b = fork { bump(c) }
+            std.tasks.Task.join_ok(move a)
+            std.tasks.Task.join_ok(move b)
+        }
+        assert c.load(.Relaxed) == 2
+    }
+}
+
+/// Store buffering, run on sequentially consistent memory: one of the loads sees a store.
+priv fn store_buffer() -> (u64, u64) needs { std.tasks.Tasks } {
+    let x = std.sync.Atomic.new(0u64)
+    let y = std.sync.Atomic.new(0u64)
+    let ra = std.sync.Atomic.new(9u64)
+    let rb = std.sync.Atomic.new(9u64)
+    scope {
+        let a = fork { x.store(1, .SeqCst); ra.store(y.load(.SeqCst), .SeqCst) }
+        let b = fork { y.store(1, .SeqCst); rb.store(x.load(.SeqCst), .SeqCst) }
+        std.tasks.Task.join_ok(move a)
+        std.tasks.Task.join_ok(move b)
+    }
+    (ra.load(.SeqCst), rb.load(.SeqCst))
+}
+
+test "store buffering never reads 0 0" {
+    provide { std.tasks.Tasks.Deterministic } { assert store_buffer() != (0, 0) }
+}
+test "BUG store buffering reads 0 1" {
+    provide { std.tasks.Tasks.Deterministic } { assert store_buffer() != (0, 1) }
+}
+test "BUG store buffering reads 1 0" {
+    provide { std.tasks.Tasks.Deterministic } { assert store_buffer() != (1, 0) }
+}
+test "BUG store buffering reads 1 1" {
+    provide { std.tasks.Tasks.Deterministic } { assert store_buffer() != (1, 1) }
+}
+
+/// Message passing: a reader that sees the flag sees the data.
+priv fn message() -> (u64, u64) needs { std.tasks.Tasks } {
+    let data = std.sync.Atomic.new(0u64)
+    let flag = std.sync.Atomic.new(0u64)
+    let seen = std.sync.Atomic.new(9u64)
+    let got = std.sync.Atomic.new(9u64)
+    scope {
+        let a = fork { data.store(1, .Relaxed); flag.store(1, .Release) }
+        let b = fork { seen.store(flag.load(.Acquire), .Relaxed); got.store(data.load(.Relaxed), .Relaxed) }
+        std.tasks.Task.join_ok(move a)
+        std.tasks.Task.join_ok(move b)
+    }
+    (seen.load(.Relaxed), got.load(.Relaxed))
+}
+
+test "message passing never sees the flag without the data" {
+    provide { std.tasks.Tasks.Deterministic } { assert message() != (1, 0) }
+}
+test "BUG message passing can see neither" {
+    provide { std.tasks.Tasks.Deterministic } { assert message() != (0, 0) }
+}
+test "BUG message passing can see the data before the flag" {
+    provide { std.tasks.Tasks.Deterministic } { assert message() != (0, 1) }
+}
+
+test "BUG three writers can end in a given order" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let x = std.sync.Atomic.new(0u64)
+        scope {
+            let a = fork { let _ = x.fetch_add(1, .Relaxed) }
+            let b = fork { let old = x.load(.Relaxed); x.store(old * 10, .Relaxed) }
+            let c = fork { let _ = x.fetch_add(5, .Relaxed) }
+            std.tasks.Task.join_ok(move a)
+            std.tasks.Task.join_ok(move b)
+            std.tasks.Task.join_ok(move c)
+        }
+        // Only `c`, then `b`, then `a` gives 51.
+        assert x.load(.Relaxed) != 51
+    }
+}
+
+test "a mutex makes a read and a write one step" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let m = std.sync.Mutex.new(0u64)
+        scope {
+            let a = fork { m.with { mut v => v = v + 1 } }
+            let b = fork { m.with { mut v => v = v + 1 } }
+            std.tasks.Task.join_ok(move a)
+            std.tasks.Task.join_ok(move b)
+        }
+        assert std.sync.Mutex.into_inner(move m) == 2
+    }
+}
+
+/// Takes `first`, then `second` while it holds `first`.
+priv fn lock_both(first: std.sync.Mutex<u64>, second: std.sync.Mutex<u64>) {
+    first.with { mut v => second.with { mut w => { v += 1; w += 1 } } }
+}
+
+test "BUG two locks taken in opposite orders deadlock" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let m = std.sync.Mutex.new(0u64)
+        let n = std.sync.Mutex.new(0u64)
+        scope {
+            let a = fork { lock_both(m, n) }
+            let b = fork { lock_both(n, m) }
+            std.tasks.Task.join_ok(move a)
+            std.tasks.Task.join_ok(move b)
+        }
+        assert std.sync.Mutex.into_inner(move m) + std.sync.Mutex.into_inner(move n) == 4
+    }
+}
+
+test "a channel hands over what was sent" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let ch = std.sync.Channel.new<u64>(1)
+        let got = std.sync.Atomic.new(0u64)
+        scope {
+            let a = fork { let _ = ch.send(7) }
+            let b = fork { got.store(ch.recv() catch { std.sync.ChannelClosed {} => 0 }, .Relaxed) }
+            std.tasks.Task.join_ok(move a)
+            std.tasks.Task.join_ok(move b)
+        }
+        std.sync.Channel.release(move ch)
+        assert got.load(.Relaxed) == 7
+    }
+}
+
+test "every chunk is visited once" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let xs: Vec<u64> = [0, 0]
+        std.tasks.par_for_chunks_mut(mut xs, 1) { i, mut c => c[0] = c[0] + i + 1 }
+        assert xs == [1, 2]
+    }
+}
+
+test "BUG a stop request can land between two chunks" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let stop = std.sync.Atomic.new(false)
+        let xs: Vec<u64> = [0, 0]
+        std.tasks.par_for_chunks_mut(mut xs, 1) { i, mut c =>
+            if i == 0 { stop.store(true, .Release) } else if !stop.load(.Acquire) { c[0] = 1 }
+        }
+        assert xs != [0, 1]
+    }
+}
+
+test "BUG seeded lost update" (seed: u64) {
+    provide { std.tasks.Tasks.Deterministic } {
+        let c = std.sync.Atomic.new(seed)
+        scope {
+            let a = fork { bump_torn(c) }
+            let b = fork { bump_torn(c) }
+            std.tasks.Task.join_ok(move a)
+            std.tasks.Task.join_ok(move b)
+        }
+        // Seeds 0 to 2 pass on every schedule, so the failure must come from seed 3.
+        assert seed < 3 || c.load(.Relaxed) == seed + 2
+    }
+}

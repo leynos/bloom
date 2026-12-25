@@ -1,0 +1,3 @@
+/// Small concurrent programs whose sets of outcomes are known, to test the explorer with.
+/// A test named `BUG ...` must be violated, any other must pass: `tools/check_litmus.py`.
+Package { name: "litmus" }

@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Run the litmus tests under every schedule and check each verdict.
+
+A test named ``BUG ...`` must be violated, and its replay token must fail the
+same way. Any other test must be proved, not merely bounded. Under
+``--max-preemptions`` a pass may be bounded, as that is all a bound can claim.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+LITMUS = Path(__file__).resolve().parent.parent / "litmus"
+NAME = re.compile(r'^test "([^"]+)"', re.MULTILINE)
+TOKEN = re.compile(r"--schedule (sched1_\S+)")
+VERDICT = re.compile(r"(proved|bounded|violated)\b.*")
+
+
+def explore(blood: str, *args: str) -> str:
+    """Run ``blood test --explore`` on the litmus tests; return its output."""
+    done = subprocess.run(
+        [blood, "test", *args, "--explore", "--format", "tty"],
+        cwd=LITMUS,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=False,
+    )
+    return done.stdout
+
+
+def sections(text: str) -> dict[str, str]:
+    """Split a report into each test's own lines."""
+    found: dict[str, str] = {}
+    name = None
+    for line in text.splitlines():
+        head = re.match(r"litmus\.(.+) \(depth ", line)
+        if head:
+            name = head[1]
+        if name is not None:
+            found[name] = found.get(name, "") + line + "\n"
+    return found
+
+
+def fault(blood: str, name: str, report: str, *, bounded: bool) -> str | None:
+    """Say what is wrong with one test's report, if anything."""
+    verdict = VERDICT.search(report)
+    word = verdict[1] if verdict else "nothing"
+    if not name.startswith("BUG "):
+        return (
+            None
+            if word == "proved" or (bounded and word == "bounded")
+            else "expected a proof"
+        )
+    token = TOKEN.search(report)
+    if word != "violated" or token is None:
+        return "expected a violation with a replay token"
+    again = explore(blood, f"litmus.{name}", "--schedule", token[1])
+    return (
+        None
+        if "violated on the given schedule" in again
+        else f"its token does not replay:\n{again}"
+    )
+
+
+def main() -> int:
+    """Check every litmus test and report the failures."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--blood", required=True, help="the patched compiler")
+    parser.add_argument("--max-preemptions")
+    args = parser.parse_args()
+    bound = (
+        []
+        if args.max_preemptions is None
+        else ["--max-preemptions", args.max_preemptions]
+    )
+    names = NAME.findall((LITMUS / "litmus_tests.blood").read_text(encoding="utf-8"))
+    text = explore(args.blood, ".", *bound)
+    reports = sections(text)
+    bad = 0
+    for name in names:
+        report = reports.get(name, "")
+        wrong = fault(args.blood, name, report, bounded=bool(bound))
+        verdict = VERDICT.search(report)
+        print(
+            f"{'FAIL' if wrong else 'ok'}: {name}\n    {verdict[0] if verdict else 'no verdict'}",
+            flush=True,
+        )
+        if wrong:
+            print(f"    {wrong}\n{report}")
+            bad += 1
+    if not reports:
+        print(text)
+    print(f"{len(names) - bad} of {len(names)} litmus tests as expected")
+    return 1 if bad or not names else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
