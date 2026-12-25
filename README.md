@@ -129,3 +129,9 @@ missed.
 
 `make all` runs every gate. Edit Blood in `.deps/blood-src`, then run
 `make patch` to record the change in `patches/explore.patch`.
+
+## Licence
+
+Bloom is under the [ISC licence](LICENSE). The patch also quotes and changes
+parts of Blood, which is copyright Anomaly and under the
+[MIT licence](patches/LICENSE-blood).
