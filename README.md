@@ -69,7 +69,11 @@ finds every planted bug:
 | Closing leaves the results channel open   | 19       | passes           |
 | Closing leaves the jobs channel open      | 1        | fails            |
 
-Without a bound, and with a cap of 3,000 schedules, the third and fourth were
+Taken further by hand, one of the four tests is proved, in 32 schedules, and the
+other three pass every schedule with at most two preemptions, up to 42,336 of
+them. None of those three finished in 25 minutes without a bound.
+
+Without a bound, but with a cap of 3,000 schedules, the third and fourth were
 missed.
 
 ## What a proof does not cover
