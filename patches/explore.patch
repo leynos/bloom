@@ -294,7 +294,7 @@ index 9f36d60..c84999c 100644
  priv const BC_JUMP: u64 = 56
  priv const BC_BRANCH: u64 = 57
 diff --git a/compiler/eval/interp.blood b/compiler/eval/interp.blood
-index 20c9b3a..6e35f16 100644
+index 20c9b3a..0d286d7 100644
 --- a/compiler/eval/interp.blood
 +++ b/compiler/eval/interp.blood
 @@ -15,7 +15,7 @@ priv enum ConstPhase { Cold, Running, Done }
@@ -302,23 +302,31 @@ index 20c9b3a..6e35f16 100644
  /// All three `const_memo` writers (const return, `eval_const_shared`, `const_batch_value`) strip
  /// `Val.Str.cap` to `0` at the const boundary, matching native baked consts.
 -pub struct EvalClock { steps: u64, max: u64, left: u64, step_synced: u64 = NO_LIMIT, step_pools: Vec<u64> = [], step_chain: Vec<u32> = [], step_free: Vec<u32> = [], unwind: u64 = 0, target_os: Option<u8>, reach: Reach, allocs: u64 = 0, alloc_pools: Vec<u64> = [], alloc_chain: Vec<u32> = [], alloc_free: Vec<u32> = [], alloc_cap: u64 = NO_LIMIT, bytes: u64 = 0, heap_bytes: u64 = 0, lent_bytes: u64 = 0, bytes_max: u64 = NO_LIMIT, const_phase: Vec<ConstPhase> = [], const_memo: Vec<Option<Val>> = [], const_of: Vec<Option<u32>> = [], const_stack: Vec<u32> = [], const_marks: Vec<u64> = [], const_bank_marks: Vec<u64> = [], const_fresh: Vec<u32> = [], trace: TraceRing = TraceRing {}, fiber_tid: u64 = 0, frames: u64 = 0, wrote: bool = false, ptr_width: compiler.PtrWidth = compiler.PtrWidth.B64, rt: RtCells = RtCells {}, staged_const_arr: Map<u64, bool> = Map.new(), staged_const_trap: Option<bool> = Option.None, harness_tape: Option<CellId> = Option.None, harness_rng: Option<CellId> = Option.None }
-+pub struct EvalClock { steps: u64, max: u64, left: u64, step_synced: u64 = NO_LIMIT, step_pools: Vec<u64> = [], step_chain: Vec<u32> = [], step_free: Vec<u32> = [], unwind: u64 = 0, target_os: Option<u8>, reach: Reach, allocs: u64 = 0, alloc_pools: Vec<u64> = [], alloc_chain: Vec<u32> = [], alloc_free: Vec<u32> = [], alloc_cap: u64 = NO_LIMIT, bytes: u64 = 0, heap_bytes: u64 = 0, lent_bytes: u64 = 0, bytes_max: u64 = NO_LIMIT, const_phase: Vec<ConstPhase> = [], const_memo: Vec<Option<Val>> = [], const_of: Vec<Option<u32>> = [], const_stack: Vec<u32> = [], const_marks: Vec<u64> = [], const_bank_marks: Vec<u64> = [], const_fresh: Vec<u32> = [], trace: TraceRing = TraceRing {}, fiber_tid: u64 = 0, sched_on: bool = false, sched_go: bool = false, sched_now: u64 = 0, sched_unordered: Set<u32> = Set.new(), sched_seen: Option<u64> = .None, frames: u64 = 0, wrote: bool = false, ptr_width: compiler.PtrWidth = compiler.PtrWidth.B64, rt: RtCells = RtCells {}, staged_const_arr: Map<u64, bool> = Map.new(), staged_const_trap: Option<bool> = Option.None, harness_tape: Option<CellId> = Option.None, harness_rng: Option<CellId> = Option.None }
++pub struct EvalClock { steps: u64, max: u64, left: u64, step_synced: u64 = NO_LIMIT, step_pools: Vec<u64> = [], step_chain: Vec<u32> = [], step_free: Vec<u32> = [], unwind: u64 = 0, target_os: Option<u8>, reach: Reach, allocs: u64 = 0, alloc_pools: Vec<u64> = [], alloc_chain: Vec<u32> = [], alloc_free: Vec<u32> = [], alloc_cap: u64 = NO_LIMIT, bytes: u64 = 0, heap_bytes: u64 = 0, lent_bytes: u64 = 0, bytes_max: u64 = NO_LIMIT, const_phase: Vec<ConstPhase> = [], const_memo: Vec<Option<Val>> = [], const_of: Vec<Option<u32>> = [], const_stack: Vec<u32> = [], const_marks: Vec<u64> = [], const_bank_marks: Vec<u64> = [], const_fresh: Vec<u32> = [], trace: TraceRing = TraceRing {}, fiber_tid: u64 = 0, sched_on: bool = false, sched_go: bool = false, sched_now: u64 = 0, sched_unordered: Set<u32> = Set.new(), sched_seen: Option<u64> = .None, races: Races = Races {}, frames: u64 = 0, wrote: bool = false, ptr_width: compiler.PtrWidth = compiler.PtrWidth.B64, rt: RtCells = RtCells {}, staged_const_arr: Map<u64, bool> = Map.new(), staged_const_trap: Option<bool> = Option.None, harness_tape: Option<CellId> = Option.None, harness_rng: Option<CellId> = Option.None }
  /// A program run's runtime singletons (`rt_root_addr`, `rt_tls_addr`): one zeroed `rt_alloc`-shaped
  /// block for the run and one per fiber slot, made on first use; `0` is not made yet. Off
  /// (`program: false`) in compile-time evaluation, where each of them is a `Gap`.
-@@ -2821,6 +2821,11 @@ priv fn eval_run_loop<C: EvalDeadline>(m: compiler.BirModule, index: Vec<Option<
+@@ -2266,6 +2266,7 @@ priv fn eval_inst_buf_filled(m: compiler.BirModule, mut bc: ByteCode, dst: u32,
+ /// counted frame, with heap/clock rollback on Trap/Gap.
+ priv fn eval_inst_cell_store(m: compiler.BirModule, mut bc: ByteCode, bb: u64, ip: u64, addr: u32, val: u32, mut f: EvalFrame, mut h: Heap, mut clk: EvalClock) fails { Trap, Gap } {
+     let id = eval_atom_cell(compiler.AtomTarget.Addr { addr }, f, h)?
++    if race_watch(clk) is .Some(fiber) { race_touch(mut clk.races, fiber, id.raw, .Write) }
+     if eval_has_harness_tape(clk) && eval_fn_has_counted(m, f.func) && !eval_can_move_in(m, f.func, bb, ip, val) && eval_reg_may_hold_tape(m, mut bc, f.func, val) {
+         let hmk = heap_mark(h); let cmk = eval_clock_mark(clk)
+         try {
+@@ -2821,6 +2822,11 @@ priv fn eval_run_loop<C: EvalDeadline>(m: compiler.BirModule, index: Vec<Option<
      defer heap_copies_exit_all(mut h, orig_copy_chain, orig_copy_pools, move orig_copy_free)
      let pool: Vec<EvalFrame> = []
      let fib = fibers_for_bc_seeded(m, mut bc, fiber_seed)
 +    fib.sched = std.mem.replace<Sched>(mut cap.sched, Sched {})
-+    defer { sched_saw(mut fib.sched, clk.sched_seen); cap.sched = std.mem.replace<Sched>(mut fib.sched, Sched {}) }
-+    clk.sched_on = fib.sched.on; clk.sched_go = false; clk.sched_now = 0; clk.sched_unordered = Set.new()
++    defer { sched_saw(mut fib.sched, clk.sched_seen); fib.sched.race = clk.races.found; cap.sched = std.mem.replace<Sched>(mut fib.sched, Sched {}) }
++    clk.sched_on = fib.sched.on; clk.sched_go = false; clk.sched_now = 0; clk.sched_unordered = Set.new(); clk.races = Races {}
 +    // An explored entry's answer, held while the fibers it left run to their ends.
 +    let held: Option<EvalAnswer> = .None
      fib.alloc_floor = orig_alloc_pools; fib.step_floor = orig_step_pools; fib.copy_floor = orig_copy_pools
      let entry_hmk = heap_mark(h)
      let entry_frames = clk.frames
-@@ -2920,7 +2925,12 @@ priv fn eval_run_loop<C: EvalDeadline>(m: compiler.BirModule, index: Vec<Option<
+@@ -2920,7 +2926,12 @@ priv fn eval_run_loop<C: EvalDeadline>(m: compiler.BirModule, index: Vec<Option<
                                      match fiber_op_of(fib, func) {
                                          Option.Some(op) => {
                                              let _ = eval_at(f, dst)?
@@ -332,7 +340,7 @@ index 20c9b3a..6e35f16 100644
                                          }
                                          Option.None => {
                                              eval_call_enter(m, mut bc, func, dst, has_args, move Option<Vec<Val>>.Some(vals), move val_lent, move stack_env, mut f, mut pc, mut stack, mut pool, mut fib, mut h, mut clk, mut cap)?
-@@ -2989,8 +2999,9 @@ priv fn eval_run_loop<C: EvalDeadline>(m: compiler.BirModule, index: Vec<Option<
+@@ -2989,8 +3000,9 @@ priv fn eval_run_loop<C: EvalDeadline>(m: compiler.BirModule, index: Vec<Option<
                          clk.const_phase[entry_ck] = ConstPhase.Done
                          clk.const_fresh.push(entry_ck.to_u32())
                      }
@@ -344,7 +352,7 @@ index 20c9b3a..6e35f16 100644
                  let saved = try { stack.pop()? } catch { _ => { eval_fault_gap(m, f, pc, stack, h, clk.trace, mut cap); fail Gap { what: "missing suspended call" } } }
                  clk.lent_bytes = clk.lent_bytes - saved.caller.lent_bytes
                  try {
-@@ -3039,6 +3050,7 @@ priv fn eval_run_loop<C: EvalDeadline>(m: compiler.BirModule, index: Vec<Option<
+@@ -3039,6 +3051,7 @@ priv fn eval_run_loop<C: EvalDeadline>(m: compiler.BirModule, index: Vec<Option<
                  }
                  if f.lent_bytes != 0u64 { eval_frame_clear_lent(mut f) }
                  pool.push(move f); pc = saved.pc; f = move saved.caller; false
@@ -352,7 +360,7 @@ index 20c9b3a..6e35f16 100644
              }
              EvalStep.Interrupt => {
                  if clk.trace.on { trace_push(mut clk.trace, clk.steps, f.func, Option<u32>.None, .Return); if stack.len() == 0 { cap.ring = clk.trace.clone() } }
-@@ -3067,7 +3079,15 @@ priv fn eval_run_loop<C: EvalDeadline>(m: compiler.BirModule, index: Vec<Option<
+@@ -3067,7 +3080,15 @@ priv fn eval_run_loop<C: EvalDeadline>(m: compiler.BirModule, index: Vec<Option<
              }
          } }
          if !gives_way { continue }
@@ -369,12 +377,448 @@ index 20c9b3a..6e35f16 100644
          if next == fib.cur { continue }
          let (c, n) = (fib.cur.to_u64(), next.to_u64())
          step_pools_flush(mut clk)
+@@ -3152,6 +3173,20 @@ priv fn eval_atom_cell(target: compiler.AtomTarget, f: EvalFrame, h: Heap) -> Ce
+     }
+ }
+ 
++/// The running fiber, when its use of memory has to be checked for races.
++fn race_watch(clk: EvalClock) -> Option<u64> {
++    if clk.sched_on && clk.fiber_tid != 0 && clk.const_stack.len() == 0 { .Some(clk.fiber_tid - 1) } else { .None }
++}
++
++/// Whether the `std.sync.Ordering` in register `order` acquires, and whether it releases. The
++/// lowering leaves either the variant itself or its position there.
++priv fn eval_atom_order(order: u32, f: EvalFrame, h: Heap) -> (bool, bool) fails { Trap, Gap } {
++    let v = eval_reg(f, order)?
++    let tag = if v is .Bits { bits } { bits } else { heap_enum_tag(h, v)?.to_u64() }
++    if tag > 4 { fail Gap { what: "atomic ordering $tag" } }
++    race_order(tag.to_u32())
++}
++
+ priv fn eval_atom_mask(w: compiler.AtomWidth) -> u64 {
+     match w { compiler.AtomWidth.U8 => 255, compiler.AtomWidth.U16 => 65535, compiler.AtomWidth.U32 => 4294967295, compiler.AtomWidth.U64 => std.u64.MAX }
+ }
+@@ -3171,19 +3206,25 @@ priv fn eval_rt_addr_cell(h: Heap, base: u64, off: u64) -> CellId fails { Gap }
+ 
+ priv fn eval_atomic(m: compiler.BirModule, op: compiler.BirOp, mut f: EvalFrame, mut h: Heap, mut clk: EvalClock) fails { Trap, Gap } {
+     match op {
+-        compiler.BirOp.AtomicLoad { dst, target, width, .. } => {
++        compiler.BirOp.AtomicLoad { dst, target, width, order } => {
+             let id = eval_atom_cell(target, f, h)?
++            if race_watch(clk) is .Some(fiber) { race_load(mut clk.races, fiber, id.raw, eval_atom_order(order, f, h)?.0) }
+             let (v, is_b) = eval_atom_bits(heap_field(h, Val.Cell { id }, 1, 0)?, width)?
+             eval_set(mut f, dst, move eval_atom_val(v, is_b, width))?
+         }
+-        compiler.BirOp.AtomicStore { target, val, width, .. } => {
++        compiler.BirOp.AtomicStore { target, val, width, order } => {
+             let id = eval_atom_cell(target, f, h)?
++            if race_watch(clk) is .Some(fiber) { race_store(mut clk.races, fiber, id.raw, eval_atom_order(order, f, h)?.1) }
+             let (v, is_b) = eval_atom_bits(eval_reg(f, val)?, width)?
+             eval_atom_write(mut h, id, move eval_atom_val(v, is_b, width), f, mut clk)?
+         }
+-        compiler.BirOp.AtomicRmw { dst, target, val, width, op: rmw, .. } => {
++        compiler.BirOp.AtomicRmw { dst, target, val, width, op: rmw, order } => {
+             let di = eval_at(f, dst)?
+             let id = eval_atom_cell(target, f, h)?; let old_v = heap_field(h, Val.Cell { id }, 1, 0)?
++            if race_watch(clk) is .Some(fiber) {
++                let (acquire, release) = eval_atom_order(order, f, h)?
++                race_update(mut clk.races, fiber, id.raw, acquire, release)
++            }
+             let (old, is_b) = eval_atom_bits(old_v, width)?; let (arg, _) = eval_atom_bits(eval_reg(f, val)?, width)?
+             let next: u64 = match rmw {
+                 compiler.AtomRmwOp.Xchg => arg, compiler.AtomRmwOp.Add => old.wrapping_add(arg),
+@@ -3192,11 +3233,15 @@ priv fn eval_atomic(m: compiler.BirModule, op: compiler.BirOp, mut f: EvalFrame,
+             }
+             eval_atom_write(mut h, id, move eval_atom_val(next, is_b, width), f, mut clk)?; eval_put(mut f, di, move eval_atom_val(old, is_b, width))
+         }
+-        compiler.BirOp.AtomicCmpXchg { dst, target, expected, desired, width, .. } => {
++        compiler.BirOp.AtomicCmpXchg { dst, target, expected, desired, width, ok: won, fail_order } => {
+             let di = eval_at(f, dst)?
+             let id = eval_atom_cell(target, f, h)?; let old_v = heap_field(h, Val.Cell { id }, 1, 0)?
+             let (old, is_b) = eval_atom_bits(old_v, width)?; let (exp, _) = eval_atom_bits(eval_reg(f, expected)?, width)?; let (des, _) = eval_atom_bits(eval_reg(f, desired)?, width)?
+             let ok = old == exp
++            if race_watch(clk) is .Some(fiber) {
++                let (acquire, release) = eval_atom_order(if ok { won } else { fail_order }, f, h)?
++                if ok { race_update(mut clk.races, fiber, id.raw, acquire, release) } else { race_load(mut clk.races, fiber, id.raw, acquire) }
++            }
+             let hmk = heap_mark(h); let cmk = eval_clock_mark(clk)
+             let out = heap_own(mut h, move Cell.Record { fields: [eval_atom_val(old, is_b, width), Val.Bool { b: ok }] }, mut clk, f)?
+             if ok {
+@@ -3211,7 +3256,10 @@ priv fn eval_atomic(m: compiler.BirModule, op: compiler.BirOp, mut f: EvalFrame,
+             }
+             eval_put(mut f, di, move out)
+         }
+-        compiler.BirOp.AtomicFence { .. } => ()
++        compiler.BirOp.AtomicFence { order } => if race_watch(clk) is .Some(fiber) {
++            let (acquire, release) = eval_atom_order(order, f, h)?
++            race_fence(mut clk.races, fiber, acquire, release)
++        }
+         compiler.BirOp.AtomicAddr { dst, place } => {
+             let di = eval_at(f, dst)?
+             let id = heap_id(eval_load_view(place, f, h)?)?
+@@ -3220,6 +3268,7 @@ priv fn eval_atomic(m: compiler.BirModule, op: compiler.BirOp, mut f: EvalFrame,
+         }
+         compiler.BirOp.CellLoad { dst, addr } => {
+             let id = eval_atom_cell(compiler.AtomTarget.Addr { addr }, f, h)?
++            if race_watch(clk) is .Some(fiber) { race_touch(mut clk.races, fiber, id.raw, .Read) }
+             if eval_reg_is_view(m, f.func, dst) { let _ = heap_check_id(h, id)?; eval_set(mut f, dst, move Val.Cell { id })? }
+             else { eval_set(mut f, dst, move heap_field(h, Val.Cell { id }, 1, 0)?)? }
+         }
+@@ -3237,11 +3286,18 @@ priv fn eval_atomic(m: compiler.BirModule, op: compiler.BirOp, mut f: EvalFrame,
+         }
+         compiler.BirOp.RtLoadU64 { dst, base, off } | compiler.BirOp.RtAtomicLoadU64 { dst, base, off } => {
+             let id = eval_rt_addr_cell(h, eval_bits(eval_reg(f, base)?)?, eval_bits(eval_reg(f, off)?)?)?
++            if race_watch(clk) is .Some(fiber) {
++                // Native code gives the raw atomics acquire and release.
++                if op is compiler.BirOp.RtAtomicLoadU64 { race_load(mut clk.races, fiber, id.raw, true) } else { race_touch(mut clk.races, fiber, id.raw, .Read) }
++            }
+             eval_set(mut f, dst, move heap_field(h, Val.Cell { id }, 1, 0)?)?
+         }
+         compiler.BirOp.RtStoreU64 { base, off, val } | compiler.BirOp.RtAtomicStoreU64 { base, off, val } => {
+             let id = eval_rt_addr_cell(h, eval_bits(eval_reg(f, base)?)?, eval_bits(eval_reg(f, off)?)?)?
+             let bits = eval_bits(eval_reg(f, val)?)?
++            if race_watch(clk) is .Some(fiber) {
++                if op is compiler.BirOp.RtAtomicStoreU64 { race_store(mut clk.races, fiber, id.raw, true) } else { race_touch(mut clk.races, fiber, id.raw, .Write) }
++            }
+             eval_atom_write(mut h, id, move Val.Bits { bits }, f, mut clk)?
+         }
+         _ => fail eval_op_gap(op)
+diff --git a/compiler/eval/race.blood b/compiler/eval/race.blood
+new file mode 100644
+index 0000000..fe47610
+--- /dev/null
++++ b/compiler/eval/race.blood
+@@ -0,0 +1,153 @@
++/// Finds data races while schedules are explored: two accesses to one memory cell by different
++/// fibers, at least one of them a write and at least one not atomic, that nothing orders.
++///
++/// The clocks here hold what the language promises: a fiber's own order, spawn and join, and a
++/// release that an acquire reads from. That is less than `schedule.blood`'s clocks, which order any
++/// two operations whose order can be observed. A futex wake promises nothing, and neither does the
++/// virtual clock. Every run is still sequentially consistent, so an ordering that is too weak shows
++/// here only when it leaves raw memory unordered.
++///
++/// Raw memory is what the VM reaches through an address: `CellLoad`, `CellStore`, `RtLoadU64`,
++/// `RtStoreU64`, and freeing a block. The ownership checker answers for everything else.
++namespace blood.eval;
++
++@derive(Copy, Eq)
++pub enum RaceOp { Read, Write, Free, AtomRead, AtomWrite }
++
++/// The last `op` of `fiber` on a cell: `at` is the fiber's own clock then, `func` where it was.
++@derive(Copy, Eq)
++pub struct RaceTouch { pub fiber: u32, pub at: u64, pub op: RaceOp, pub func: u32 }
++
++/// `sync` is what an acquire that reads the cell's current value learns.
++priv struct RaceCell { touches: Vec<RaceTouch> = [], sync: Vec<u64> = [] }
++
++/// `loose` is what relaxed loads read and an acquire fence would turn into knowledge; `fence` is
++/// the clock at the last release fence, which later relaxed stores pass on.
++priv struct RaceFiber { clock: Vec<u64>, loose: Vec<u64> = [], fence: Vec<u64> = [] }
++
++@derive(Copy, Eq)
++pub struct RaceFound { pub cell: u32, pub first: RaceTouch, pub second: RaceTouch }
++
++pub struct Races {
++    cells: Vec<RaceCell> = []
++    slots: Map<u32, u64> = Map.new()
++    fibers: Vec<RaceFiber> = []
++    /// The function whose instruction is running.
++    pub func: u32 = 0
++    /// The first race of the run.
++    pub found: Option<RaceFound> = .None
++}
++
++/// Whether an `std.sync.Ordering`, given by its position there, acquires and whether it releases.
++pub fn race_order(tag: u32) -> (bool, bool) { (tag == 1 || tag >= 3, tag >= 2) }
++
++priv fn race_fiber(mut r: Races, fiber: u64) {
++    while r.fibers.len() <= fiber {
++        let clock: Vec<u64> = [0 for _ in 0..r.fibers.len()]
++        clock.push(1)
++        r.fibers.push(RaceFiber { clock })
++    }
++}
++
++priv fn race_cell(mut r: Races, cell: u32) -> u64 {
++    if r.slots.get_cloned(cell) is .Some(i) { return i }
++    let i = r.cells.len()
++    r.slots.insert(cell, i)
++    r.cells.push(RaceCell {})
++    i
++}
++
++/// Moves `fiber` on, so that what it does next is not covered by a clock it has handed out.
++priv fn race_tick(mut r: Races, fiber: u64) { r.fibers[fiber].clock[fiber] += 1 }
++
++priv fn race_conflict(a: RaceOp, b: RaceOp) -> bool {
++    let atomic = a is .AtomRead | .AtomWrite && b is .AtomRead | .AtomWrite
++    let reads = a is .Read | .AtomRead && b is .Read | .AtomRead
++    !atomic && !reads
++}
++
++/// `fiber` does `op` to `cell`. Only a fiber's last access of each kind is kept: when an earlier
++/// one races with something, so does the last.
++pub fn race_touch(mut r: Races, fiber: u64, cell: u32, op: RaceOp) {
++    race_fiber(mut r, fiber)
++    let c = race_cell(mut r, cell)
++    let me = RaceTouch { fiber: fiber.to_u32(), at: r.fibers[fiber].clock[fiber], op, func: r.func }
++    let mine: Option<u64> = .None
++    for i in 0..r.cells[c].touches.len() {
++        let t = r.cells[c].touches[i]
++        if t.fiber == me.fiber {
++            if t.op == op { mine = .Some(i) }
++        } else if race_conflict(t.op, op) && t.at > clock_at(r.fibers[fiber].clock, t.fiber) && r.found is .None {
++            r.found = .Some(RaceFound { cell, first: t, second: me })
++        }
++    }
++    if mine is .Some(i) { r.cells[c].touches[i] = me } else { r.cells[c].touches.push(me) }
++}
++
++priv fn race_learn(mut r: Races, fiber: u64, c: u64, acquire: bool) {
++    let known = r.cells[c].sync.clone()
++    if acquire { clock_join(mut r.fibers[fiber].clock, known) } else { clock_join(mut r.fibers[fiber].loose, known) }
++}
++
++/// What a write by `fiber` passes on to whoever acquires it.
++priv fn race_tell(r: Races, fiber: u64, release: bool) -> Vec<u64> {
++    if release { r.fibers[fiber].clock.clone() } else { r.fibers[fiber].fence.clone() }
++}
++
++pub fn race_load(mut r: Races, fiber: u64, cell: u32, acquire: bool) {
++    race_touch(mut r, fiber, cell, .AtomRead)
++    let c = race_cell(mut r, cell)
++    race_learn(mut r, fiber, c, acquire)
++}
++
++/// A store starts afresh: whoever reads it learns nothing of the stores before it.
++pub fn race_store(mut r: Races, fiber: u64, cell: u32, release: bool) {
++    race_touch(mut r, fiber, cell, .AtomWrite)
++    let c = race_cell(mut r, cell)
++    r.cells[c].sync = race_tell(r, fiber, release)
++    if release { race_tick(mut r, fiber) }
++}
++
++/// A read-modify-write carries on what the value it replaces told, whatever its own ordering.
++pub fn race_update(mut r: Races, fiber: u64, cell: u32, acquire: bool, release: bool) {
++    race_touch(mut r, fiber, cell, .AtomWrite)
++    let c = race_cell(mut r, cell)
++    race_learn(mut r, fiber, c, acquire)
++    let told = race_tell(r, fiber, release)
++    clock_join(mut r.cells[c].sync, told)
++    if release { race_tick(mut r, fiber) }
++}
++
++pub fn race_fence(mut r: Races, fiber: u64, acquire: bool, release: bool) {
++    race_fiber(mut r, fiber)
++    if acquire {
++        let loose = r.fibers[fiber].loose.clone()
++        clock_join(mut r.fibers[fiber].clock, loose)
++    }
++    if release {
++        r.fibers[fiber].fence = r.fibers[fiber].clock.clone()
++        race_tick(mut r, fiber)
++    }
++}
++
++/// `fiber` frees the `n` cells from `base`: a write to each that anyone has touched.
++pub fn race_free(mut r: Races, fiber: u64, base: u64, n: u64) {
++    for k in base..base + n {
++        let cell = k.to_u32()
++        if r.slots.get_cloned(cell) is .Some(_) { race_touch(mut r, fiber, cell, .Free) }
++    }
++}
++
++pub fn race_spawn(mut r: Races, parent: u64, child: u64) {
++    race_fiber(mut r, std.num.max(parent, child))
++    let known = r.fibers[parent].clock.clone()
++    clock_join(mut r.fibers[child].clock, known)
++    race_tick(mut r, parent)
++}
++
++/// `to` has seen `from` end.
++pub fn race_join(mut r: Races, from: u64, to: u64) {
++    race_fiber(mut r, std.num.max(from, to))
++    let known = r.fibers[from].clock.clone()
++    clock_join(mut r.fibers[to].clock, known)
++}
+diff --git a/compiler/eval/race_tests.blood b/compiler/eval/race_tests.blood
+new file mode 100644
+index 0000000..8c81132
+--- /dev/null
++++ b/compiler/eval/race_tests.blood
+@@ -0,0 +1,165 @@
++/// The race rules one at a time. Fiber 0 spawns fibers 1 to 3; cell 0 is data, cells 1 and 2 flags.
++namespace blood.eval.race_tests;
++
++priv const DATA: u32 = 0
++priv const FLAG: u32 = 1
++priv const OTHER: u32 = 2
++
++priv fn started() -> blood.eval.Races {
++    let r = blood.eval.Races {}
++    for f in 1..4u64 { blood.eval.race_spawn(mut r, 0, f) }
++    r
++}
++
++priv fn write(mut r: blood.eval.Races, fiber: u64) { blood.eval.race_touch(mut r, fiber, DATA, .Write) }
++priv fn read(mut r: blood.eval.Races, fiber: u64) { blood.eval.race_touch(mut r, fiber, DATA, .Read) }
++
++/// Fiber 1 writes and raises the flag, fiber 2 sees the flag and reads.
++priv fn passes(release: bool, acquire: bool) -> bool {
++    let r = started()
++    write(mut r, 1)
++    blood.eval.race_store(mut r, 1, FLAG, release)
++    blood.eval.race_load(mut r, 2, FLAG, acquire)
++    read(mut r, 2)
++    r.found is .None
++}
++
++test "orderings acquire and release as their names say" {
++    // Relaxed, Acquire, Release, AcqRel, SeqCst.
++    let want: Vec<(bool, bool)> = [(false, false), (true, false), (false, true), (true, true), (true, true)]
++    for i in 0..want.len() { assert blood.eval.race_order(i.to_u32()) == want[i] }
++}
++
++test "a flag passes data on only when it is released and acquired" {
++    assert passes(true, true)
++    assert !passes(false, true)
++    assert !passes(true, false)
++    assert !passes(false, false)
++}
++
++test "what a fiber does after a release is not passed on by it" {
++    let r = started()
++    blood.eval.race_store(mut r, 1, FLAG, true)
++    write(mut r, 1)
++    blood.eval.race_load(mut r, 2, FLAG, true)
++    read(mut r, 2)
++    assert r.found is .Some
++}
++
++test "spawning passes on what came before it and joining what the fiber did" {
++    let r = blood.eval.Races {}
++    write(mut r, 0)
++    blood.eval.race_spawn(mut r, 0, 1)
++    write(mut r, 1)
++    blood.eval.race_join(mut r, 1, 0)
++    write(mut r, 0)
++    assert r.found is .None
++}
++
++test "a parent races with its child after the spawn" {
++    let r = blood.eval.Races {}
++    blood.eval.race_spawn(mut r, 0, 1)
++    write(mut r, 0)
++    read(mut r, 1)
++    assert r.found is .Some
++}
++
++test "reads do not race with reads nor atomics with atomics" {
++    let r = started()
++    read(mut r, 1)
++    read(mut r, 2)
++    blood.eval.race_store(mut r, 1, FLAG, false)
++    blood.eval.race_update(mut r, 2, FLAG, false, false)
++    blood.eval.race_load(mut r, 3, FLAG, false)
++    assert r.found is .None
++}
++
++test "a plain access races with an atomic one unless both only read" {
++    let r = started()
++    blood.eval.race_load(mut r, 1, DATA, true)
++    read(mut r, 2)
++    assert r.found is .None
++    blood.eval.race_store(mut r, 3, DATA, true)
++    assert r.found is .Some
++}
++
++test "an update of any ordering carries an earlier release on" {
++    let r = started()
++    write(mut r, 1)
++    blood.eval.race_store(mut r, 1, FLAG, true)
++    blood.eval.race_update(mut r, 2, FLAG, false, false)
++    blood.eval.race_load(mut r, 3, FLAG, true)
++    read(mut r, 3)
++    assert r.found is .None
++}
++
++test "a relaxed store ends what an earlier release passed on" {
++    let r = started()
++    write(mut r, 1)
++    blood.eval.race_store(mut r, 1, FLAG, true)
++    blood.eval.race_store(mut r, 2, FLAG, false)
++    blood.eval.race_load(mut r, 3, FLAG, true)
++    read(mut r, 3)
++    assert r.found is .Some
++}
++
++test "fences lend their ordering to relaxed operations" {
++    for (release, acquire) in [(true, true), (true, false), (false, true)] {
++        let r = started()
++        write(mut r, 1)
++        if release { blood.eval.race_fence(mut r, 1, false, true) }
++        blood.eval.race_store(mut r, 1, FLAG, false)
++        blood.eval.race_load(mut r, 2, FLAG, false)
++        if acquire { blood.eval.race_fence(mut r, 2, true, false) }
++        read(mut r, 2)
++        assert (r.found is .None) == (release && acquire)
++    }
++}
++
++test "a fence orders nothing by itself" {
++    let r = started()
++    write(mut r, 1)
++    blood.eval.race_fence(mut r, 1, true, true)
++    blood.eval.race_fence(mut r, 2, true, true)
++    read(mut r, 2)
++    assert r.found is .Some
++}
++
++test "a release on one flag says nothing about another" {
++    let r = started()
++    write(mut r, 1)
++    blood.eval.race_store(mut r, 1, FLAG, true)
++    blood.eval.race_load(mut r, 2, OTHER, true)
++    read(mut r, 2)
++    assert r.found is .Some
++}
++
++/// Fibers 1 and 2 drop their counts of a shared block; the last one frees it.
++priv fn drops(release: bool, acquire: bool) -> bool {
++    let r = started()
++    read(mut r, 1)
++    blood.eval.race_update(mut r, 1, FLAG, false, release)
++    blood.eval.race_update(mut r, 2, FLAG, acquire, release)
++    blood.eval.race_free(mut r, 2, 0, 3)
++    r.found is .None
++}
++
++test "freeing needs every other holder's release and an acquire of it" {
++    assert drops(true, true)
++    assert !drops(false, true)
++    assert !drops(true, false)
++}
++
++test "a race names both sides and the first one stands" {
++    let r = started()
++    r.func = 7
++    write(mut r, 1)
++    r.func = 8
++    read(mut r, 2)
++    r.func = 9
++    write(mut r, 3)
++    let got = r.found ?? blood.eval.RaceFound { cell: 99, first: blood.eval.RaceTouch { fiber: 0, at: 0, op: .Free, func: 0 }, second: blood.eval.RaceTouch { fiber: 0, at: 0, op: .Free, func: 0 } }
++    assert got.cell == DATA
++    assert (got.first.fiber, got.first.func) == (1, 7) && got.first.op is .Write
++    assert (got.second.fiber, got.second.func) == (2, 8) && got.second.op is .Read
++}
 diff --git a/compiler/eval/schedule.blood b/compiler/eval/schedule.blood
 new file mode 100644
-index 0000000..0948eb2
+index 0000000..b37fad9
 --- /dev/null
 +++ b/compiler/eval/schedule.blood
-@@ -0,0 +1,375 @@
+@@ -0,0 +1,379 @@
 +/// Systematic schedule exploration for the VM's fibers: which fiber runs at each atomic operation,
 +/// and which schedules still have to run before every distinguishable one has.
 +///
@@ -387,7 +831,8 @@ index 0000000..0948eb2
 +/// reduced search can discard the one representative that fits inside the bound.
 +///
 +/// The memory model is sequential consistency. Weaker outcomes that `Relaxed`, `Acquire` or
-+/// `Release` allow on real hardware are never produced.
++/// `Release` allow on real hardware are never produced; `race.blood` finds raw memory that such an
++/// ordering leaves unprotected.
 +namespace blood.eval;
 +
 +/// What one visible operation does to its cell. A failed compare-and-swap counts as a write.
@@ -479,6 +924,8 @@ index 0000000..0948eb2
 +    /// Set when the chosen fiber must run the operation it is stopped at.
 +    go: bool = false
 +    pub stop: Option<SchedStop> = .None
++    /// The data race that ended the run (`race.blood`).
++    pub race: Option<RaceFound> = .None
 +}
 +
 +/// Yields a fiber may make in a row, with no write of its own and no operation of another fiber in
@@ -508,6 +955,7 @@ index 0000000..0948eb2
 +    s.yields = []
 +    s.go = false
 +    s.stop = .None
++    s.race = .None
 +    sched_fiber(mut s, 0, 0)
 +}
 +
@@ -929,8 +1377,20 @@ index 77ae581..fc11431 100644
  
  /// Detach the running fiber's origin cursor and install `next`, with no allocation or clone.
  priv fn trace_swap_cursor(mut r: TraceRing, move next: TraceCursor) -> TraceCursor {
+diff --git a/compiler/eval/value.blood b/compiler/eval/value.blood
+index 663b303..1936e11 100644
+--- a/compiler/eval/value.blood
++++ b/compiler/eval/value.blood
+@@ -1723,6 +1723,7 @@ priv fn heap_rt_check_free(h: Heap, base: u64) -> u64 fails { Gap } {
+ 
+ priv fn heap_rt_wipe(mut h: Heap, base: u64, slots: u64, mut clk: EvalClock) {
+     clk.wrote = true
++    if race_watch(clk) is .Some(fiber) { race_free(mut clk.races, fiber, base + 1, slots) }
+     if base < h.rt_headers.len() { h.rt_headers[base] = false }
+     for k in 0..(slots + 1) { h.cells[base + k] = HeapEntry.Plain { cell: Cell.Record { fields: [] } } }
+ }
 diff --git a/compiler/eval/vm_exec.blood b/compiler/eval/vm_exec.blood
-index ebab42e..89df64f 100644
+index ebab42e..b34333f 100644
 --- a/compiler/eval/vm_exec.blood
 +++ b/compiler/eval/vm_exec.blood
 @@ -10,7 +10,8 @@ priv const VM_SLOT_BITS: u8 = 3
@@ -956,16 +1416,23 @@ index ebab42e..89df64f 100644
          if clk.trace.on { trace_push(mut clk.trace, clk.steps, f.func, origin, .Step) }
          if op is compiler.BirOp.Call { dst, callee, args: call_args } && meta_host_lookup(hosts, callee) is .Some(host_op) {
              vm_exec_meta_host(host_op, call_args, dst, origin, mut f, mut h, mut clk)?
-@@ -564,6 +571,7 @@ priv fn vm_run_fn<C: EvalDeadline>(m: compiler.BirModule, fn_: compiler.BirFunct
+@@ -562,8 +569,14 @@ priv fn vm_run_fn<C: EvalDeadline>(m: compiler.BirModule, fn_: compiler.BirFunct
+             }
+         }
          else {
++            if clk.sched_on { clk.races.func = f.func }
              let next = try { eval_inst(m, index, bb, ip, op, origin, fn_.blocks[bb].insts[ip].ownership, stack_depth, mut f, mut h, mut clk, mut pending, mut bc)? } catch {
                  Trap { kind, func, steps, site, detail } => fail Trap { kind, func, steps, site: eval_site(site, func, f, origin), detail }, Gap { what } => fail Gap { what } }
 +            if touched is .Some(raw) { clk.sched_seen = fiber_cell_word(h, raw) }
++            // The explorer reads the race itself from `Sched.race`; this only ends the run.
++            if clk.sched_on && clk.races.found is .Some {
++                fail Trap { kind: compiler.BirTrapKind.AssertionFailed, func: f.func, steps: clk.steps, site: origin, detail: "data race" }
++            }
              if next is EvalNext.Call { dst, func } { break EvalStep.Call { dst, func, has_args: eval_op_has_args(op), captures: pending.captures, stack_env: pending.stack_env } }
              if next is EvalNext.Fiber { act } { break EvalStep.Fiber { act } }
          }
 diff --git a/compiler/eval/vm_fibers.blood b/compiler/eval/vm_fibers.blood
-index 32ee157..9741f09 100644
+index 32ee157..68854f1 100644
 --- a/compiler/eval/vm_fibers.blood
 +++ b/compiler/eval/vm_fibers.blood
 @@ -23,10 +23,11 @@ pub struct VmFiber {
@@ -1012,22 +1479,28 @@ index 32ee157..9741f09 100644
      Option<FiberOp>.None
  }
  
-@@ -1446,6 +1449,7 @@ pub fn fiber_host(m: compiler.BirModule, mut fib: Fibers, op: FiberOp, dst: u32,
+@@ -1446,6 +1449,10 @@ pub fn fiber_host(m: compiler.BirModule, mut fib: Fibers, op: FiberOp, dst: u32,
              }
              if child_lent != 0u64 { clk.lent_bytes = clk.lent_bytes + child_lent }
              clk.fiber_tid = c + 1
-+            if fib.sched.on { sched_spawn(mut fib.sched, c, id & FIBER_SLOT_MASK, fib.all[id & FIBER_SLOT_MASK].f.func) }
++            if fib.sched.on {
++                sched_spawn(mut fib.sched, c, id & FIBER_SLOT_MASK, fib.all[id & FIBER_SLOT_MASK].f.func)
++                race_spawn(mut clk.races, c, id & FIBER_SLOT_MASK)
++            }
              (id, true)
          }
          FiberOp.Join => {
-@@ -1453,12 +1457,15 @@ pub fn fiber_host(m: compiler.BirModule, mut fib: Fibers, op: FiberOp, dst: u32,
+@@ -1453,12 +1460,18 @@ pub fn fiber_host(m: compiler.BirModule, mut fib: Fibers, op: FiberOp, dst: u32,
              let arg = eval_bits(vals[0])?
              fiber_ensure_main(mut fib)
              let slot = arg & FIBER_SLOT_MASK; let gen = arg >> FIBER_GEN_SHIFT
 -            if slot == 0 || slot >= fib.all.len() || fib.gens[slot].to_u64() != gen || fib.all[slot].state is FiberState.Done || slot == c { (0, false) }
 -            else { fib.all[c].state = FiberState.Joining { fiber: slot.to_u32() }; (0, true) }
 +            if slot == 0 || slot >= fib.all.len() || fib.gens[slot].to_u64() != gen || fib.all[slot].state is FiberState.Done || slot == c {
-+                if fib.sched.on && slot != 0 && slot < fib.all.len() && slot != c { sched_after(mut fib.sched, slot, c) }
++                if fib.sched.on && slot != 0 && slot < fib.all.len() && slot != c {
++                    sched_after(mut fib.sched, slot, c)
++                    race_join(mut clk.races, slot, c)
++                }
 +                (0, false)
 +            } else { fib.all[c].state = FiberState.Joining { fiber: slot.to_u32() }; (0, true) }
          }
@@ -1038,7 +1511,7 @@ index 32ee157..9741f09 100644
              (0, true)
          }
          FiberOp.Sleep => {
-@@ -1480,6 +1487,21 @@ pub fn fiber_host(m: compiler.BirModule, mut fib: Fibers, op: FiberOp, dst: u32,
+@@ -1480,6 +1493,21 @@ pub fn fiber_host(m: compiler.BirModule, mut fib: Fibers, op: FiberOp, dst: u32,
              fib.rng = fiber_rng_of(arg); let old = fib.now_ns; fib.now_ns = 0; fiber_rebase_sleepers(mut fib, old)
              (0, false)
          }
@@ -1060,7 +1533,7 @@ index 32ee157..9741f09 100644
          FiberOp.ParkTimeout => {
              if vals.len() != 3 { fail Gap { what: "fiber_park_timeout takes three arguments" } }
              let raw = eval_bits(vals[0])?
-@@ -1493,12 +1515,13 @@ pub fn fiber_host(m: compiler.BirModule, mut fib: Fibers, op: FiberOp, dst: u32,
+@@ -1493,12 +1521,13 @@ pub fn fiber_host(m: compiler.BirModule, mut fib: Fibers, op: FiberOp, dst: u32,
              if cur != exp || timeout_ns == 0 { (0, false) }
              else {
                  fib.all[c].state = FiberState.Parked { cell: id.raw, wake_ns: .Some(fiber_deadline_after(fib.now_ns, timeout_ns)) }
@@ -1075,7 +1548,7 @@ index 32ee157..9741f09 100644
      gives_way
  }
  
-@@ -1602,13 +1625,21 @@ pub fn fiber_park(op: compiler.ParkOp, addr: u32, expected: Option<u32>, f: Eval
+@@ -1602,13 +1631,21 @@ pub fn fiber_park(op: compiler.ParkOp, addr: u32, expected: Option<u32>, f: Eval
  /// deadline goes with it.
  pub fn fiber_act(mut fib: Fibers, act: FiberAct) -> bool {
      match act {
@@ -1100,7 +1573,7 @@ index 32ee157..9741f09 100644
              false
          }
      }
-@@ -1637,14 +1668,120 @@ pub fn fiber_finish(m: compiler.BirModule, mut fib: Fibers, f: EvalFrame, mut h:
+@@ -1637,14 +1674,120 @@ pub fn fiber_finish(m: compiler.BirModule, mut fib: Fibers, f: EvalFrame, mut h:
      }
      fib.all[c].state = FiberState.Done
      fib.all[c].f = eval_frame_with([], [], 0, 0); fib.all[c].stack = []; fib.all[c].chain = []; fib.all[c].step_chain = []; fib.all[c].copy_chain = []; fib.all[c].base = Option.None; fib.all[c].trace = TraceCursor {}
@@ -1108,15 +1581,15 @@ index 32ee157..9741f09 100644
 -    for i in 0..fib.all.len() { if fib.all[i].state is FiberState.Joining { fiber } && fiber.to_u64() == c { fib.all[i].state = FiberState.Ready } }
 +    // An explored run never reuses a slot: a fiber that took over another's would seem to follow it.
 +    if c > 0 && !fib.sched.on { fib.free.push(std.Reverse.new(c.to_u32())) }
-+    fiber_wake_joiners(mut fib, c)
++    fiber_wake_joiners(mut fib, c, mut clk)
 +}
 +
 +/// Whoever joins fiber `c`, which has ended, is ready.
-+priv fn fiber_wake_joiners(mut fib: Fibers, c: u64) {
++priv fn fiber_wake_joiners(mut fib: Fibers, c: u64, mut clk: EvalClock) {
 +    for i in 0..fib.all.len() {
 +        if fib.all[i].state is FiberState.Joining { fiber } && fiber.to_u64() == c {
 +            fib.all[i].state = FiberState.Ready
-+            if fib.sched.on { sched_after(mut fib.sched, c, i) }
++            if fib.sched.on { sched_after(mut fib.sched, c, i); race_join(mut clk.races, c, i) }
 +        }
 +    }
 +}
@@ -1225,10 +1698,10 @@ index 32ee157..9741f09 100644
      if ready.len() == 0 {
 diff --git a/compiler/runner/explore.blood b/compiler/runner/explore.blood
 new file mode 100644
-index 0000000..ef5bec2
+index 0000000..0e11f77
 --- /dev/null
 +++ b/compiler/runner/explore.blood
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,245 @@
 +/// `blood test --explore`: runs one test under every schedule of its fibers that could make a
 +/// difference (`compiler/eval/schedule.blood`), and says how much of that space the answer covers.
 +namespace blood.runner;
@@ -1336,7 +1809,7 @@ index 0000000..ef5bec2
 +                    .Drift => { out.stop = .Drift; out.seed = .Some(seed); out.detail = "one schedule gave two different runs after ${all.ran} schedules: the test depends on something the VM does not control"; return .None }
 +                }
 +            } else {
-+                let failed = explore_failure(mut out, timed, t.limit_ms)
++                let failed = explore_failure(mut out, timed, t.limit_ms, m, sched, names)
 +                if out.stop is .Gap { return .None }
 +                all.ran += 1
 +                if failed {
@@ -1358,7 +1831,7 @@ index 0000000..ef5bec2
 +
 +priv fn explore_summary(plan: ExplorePlan, n: ExploreTally, whole: bool, held_back: bool) -> str {
 +    let s = if whole { "proved" } else { "bounded" }
-+    s.push(": no failure in ${n.ran} schedules (${n.covered} more cut short as covered), at most ${n.longest} operations by ${n.fibers} fibers, ${plan.workers} workers, sequentially consistent memory")
++    s.push(": no failure or data race in ${n.ran} schedules (${n.covered} more cut short as covered), at most ${n.longest} operations by ${n.fibers} fibers, ${plan.workers} workers, sequentially consistent memory")
 +    if whole { return s }
 +    let why: Vec<str> = []
 +    if n.ran + n.covered + n.too_long >= plan.max_schedules { why.push("stopped at --max-schedules ${plan.max_schedules}") }
@@ -1384,7 +1857,12 @@ index 0000000..ef5bec2
 +}
 +
 +/// Puts what went wrong in `out`; false when the test passed.
-+priv fn explore_failure(mut out: TestObservation, timed: blood.eval.TimedTestVerdict, limit_ms: u64) -> bool {
++priv fn explore_failure(mut out: TestObservation, timed: blood.eval.TimedTestVerdict, limit_ms: u64, m: compiler.BirModule, run: blood.eval.Sched, names: Map<compiler.SymbolHash, str>) -> bool {
++    if run.race is .Some(race) {
++        out.stop = .Failed
++        out.detail = explore_race(m, race, names)
++        return true
++    }
 +    let .Finished { verdict } = timed else {
 +        out.stop = .Timeout
 +        out.detail = "one schedule passed ${limit_ms} ms"
@@ -1401,6 +1879,15 @@ index 0000000..ef5bec2
 +            true
 +        }
 +    }
++}
++
++priv fn explore_touch(m: compiler.BirModule, t: blood.eval.RaceTouch, names: Map<compiler.SymbolHash, str>) -> str {
++    let what = match t.op { .Read => "read", .Write => "write", .Free => "free", .AtomRead => "atomic load", .AtomWrite => "atomic write" }
++    "the $what by fiber ${t.fiber} in ${sim_fn_name_in(m, t.func, names).split("#")[0]}"
++}
++
++priv fn explore_race(m: compiler.BirModule, r: blood.eval.RaceFound, names: Map<compiler.SymbolHash, str>) -> str {
++    "a data race: no release and acquire order ${explore_touch(m, r.first, names)} before ${explore_touch(m, r.second, names)}"
 +}
 +
 +/// Runs the schedule of `token` again, now keeping call stacks, and writes it out below the detail.
@@ -1427,7 +1914,7 @@ index 0000000..ef5bec2
 +        out.detail = "the schedule no longer fits the test: it was recorded from different code"
 +        return .None
 +    }
-+    if explore_failure(mut out, timed, t.limit_ms) {
++    if explore_failure(mut out, timed, t.limit_ms, m, run, names) {
 +        out.detail = "violated on the given schedule by ${out.detail}"
 +        return explore_explain(mut out, t, token, m, mut ix, budget, names)
 +    }
@@ -1602,17 +2089,215 @@ index 80464b0..783c715 100644
      out
  }
 diff --git a/docs/guide/testing.md b/docs/guide/testing.md
-index 5777f33..b08b13c 100644
+index 5777f33..a80dd5a 100644
 --- a/docs/guide/testing.md
 +++ b/docs/guide/testing.md
 @@ -35,6 +35,7 @@ test "rt" (seed: u64) { provide { std.sys.MemFs } { assert round_trip()? == "hi"
  | `-k TEXT`, `--list` | Name filter; list only. |
  | `--seeds START:COUNT`, `--seed S` | Sweep (`--seeds COUNT` = `0:COUNT`); refuses named plain tests; not with `--fuzz`/`--replay`. |
  | `--fuzz N\|Ns` | VM candidate (N) or timed (Ns) search. |
-+| `--explore` | Run a test under every schedule of its fibers that could differ (VM, sequentially consistent memory). `--workers N` (2) sets the width of parallel loops; `--max-preemptions N` and `--max-schedules N` (100000) bound the search; `--schedule sched1_...` replays a failing one. |
++| `--explore` | Run a test under every schedule of its fibers that could differ (VM, sequentially consistent memory), and look for data races on raw memory. `--workers N` (2) sets the width of parallel loops; `--max-preemptions N` and `--max-schedules N` (100000) bound the search; `--schedule sched1_...` replays a failing one. |
  | `--replay TOKEN` | Replay a `bt1_` token. |
  | `--engine vm\|native` | Tape parameters and fibers need `vm`. `--dev` (-O0, default), `--release` (-O3), or `--guard` (rejects `--fuzz`). |
  | `--trace TEST\|TOKEN` | One VM case (seeded TEST: `--seed S`): verdict, frames, last 256 events. |
+diff --git a/std/sync/race_tests.blood b/std/sync/race_tests.blood
+new file mode 100644
+index 0000000..28c9cf0
+--- /dev/null
++++ b/std/sync/race_tests.blood
+@@ -0,0 +1,192 @@
++/// Orderings that protect raw memory, for `blood test --explore`, which looks for data races. A
++/// `BUG` test has one, so exploring must find it; an ordinary run passes them all.
++namespace std.sync;
++
++priv fn race_block() -> u64 {
++    let at = std.rt.rt_alloc(16u64)
++    std.rt.cell_store_at<u64>(at, 0u64)
++    at
++}
++
++/// One task writes a word and raises a flag, the other reads the word once it sees the flag.
++/// `fences` puts the orderings on fences beside relaxed operations.
++priv fn race_flag(told: Ordering, seen: Ordering, fences: bool) -> bool needs { std.tasks.Tasks } {
++    let at = race_block()
++    let flag = Atomic.new(0u64)
++    let got = Atomic.new(7u64)
++    scope {
++        let a = fork {
++            std.rt.cell_store_at<u64>(at, 7u64)
++            if fences { fence(told); flag.store(1u64, .Relaxed) } else { flag.store(1u64, told) }
++        }
++        let b = fork {
++            let up = if fences { let v = flag.load(.Relaxed); fence(seen); v } else { flag.load(seen) }
++            if up == 1u64 { got.store(std.rt.cell_load_at<u64>(at), .Relaxed) }
++        }
++        std.tasks.Task.join_ok(move a)
++        std.tasks.Task.join_ok(move b)
++    }
++    std.rt.rt_free(at)
++    got.load(.Relaxed) == 7u64
++}
++
++test "a released flag that is acquired protects the word" {
++    provide { std.tasks.Tasks.Deterministic } { assert race_flag(.Release, .Acquire, false) }
++}
++test "BUG a relaxed store of the flag" {
++    provide { std.tasks.Tasks.Deterministic } { assert race_flag(.Relaxed, .Acquire, false) }
++}
++test "BUG a relaxed load of the flag" {
++    provide { std.tasks.Tasks.Deterministic } { assert race_flag(.Release, .Relaxed, false) }
++}
++test "a release fence and an acquire fence protect the word" {
++    provide { std.tasks.Tasks.Deterministic } { assert race_flag(.Release, .Acquire, true) }
++}
++test "BUG a fence that only acquires before the flag" {
++    provide { std.tasks.Tasks.Deterministic } { assert race_flag(.Acquire, .Acquire, true) }
++}
++
++test "BUG two tasks write one word" {
++    provide { std.tasks.Tasks.Deterministic } {
++        let at = race_block()
++        scope {
++            let a = fork { std.rt.cell_store_at<u64>(at, 1u64) }
++            let b = fork { std.rt.cell_store_at<u64>(at, 1u64) }
++            std.tasks.Task.join_ok(move a)
++            std.tasks.Task.join_ok(move b)
++        }
++        assert std.rt.cell_load_at<u64>(at) == 1u64
++        std.rt.rt_free(at)
++    }
++}
++
++test "joining one writer before the next starts orders them" {
++    provide { std.tasks.Tasks.Deterministic } {
++        let at = race_block()
++        scope {
++            let a = fork { std.rt.cell_store_at<u64>(at, 1u64) }
++            std.tasks.Task.join_ok(move a)
++            let b = fork { std.rt.cell_store_at<u64>(at, std.rt.cell_load_at<u64>(at) + 1u64) }
++            std.tasks.Task.join_ok(move b)
++        }
++        assert std.rt.cell_load_at<u64>(at) == 2u64
++        std.rt.rt_free(at)
++    }
++}
++
++/// Reads a counted block and drops one count of it; whoever drops the last frees the block.
++priv fn race_drop(at: u64, count: Atomic<u64>, told: Ordering, seen: Ordering) {
++    let _ = std.rt.cell_load_at<u64>(at)
++    if count.fetch_sub(1u64, told) == 1u64 {
++        let _ = count.load(seen)
++        std.rt.rt_free(at)
++    }
++}
++priv fn race_drops(told: Ordering, seen: Ordering) -> bool needs { std.tasks.Tasks } {
++    let at = race_block()
++    let count = Atomic.new(2u64)
++    scope {
++        let a = fork { race_drop(at, count, told, seen) }
++        let b = fork { race_drop(at, count, told, seen) }
++        std.tasks.Task.join_ok(move a)
++        std.tasks.Task.join_ok(move b)
++    }
++    count.load(.Relaxed) == 0u64
++}
++
++test "the last count to go sees every other holder done" {
++    provide { std.tasks.Tasks.Deterministic } { assert race_drops(.Release, .Acquire) }
++}
++test "BUG a relaxed drop of a count" {
++    provide { std.tasks.Tasks.Deterministic } { assert race_drops(.Relaxed, .Acquire) }
++}
++test "BUG the last count goes without an acquire" {
++    provide { std.tasks.Tasks.Deterministic } { assert race_drops(.Release, .Relaxed) }
++}
++
++// What the library's own primitives promise. `tools/check_orderings.py` of Bloom weakens them.
++
++test "Mutex protects what it holds" {
++    provide { std.tasks.Tasks.Deterministic } {
++        let m = Mutex.new(0u64)
++        scope {
++            let a = fork { m.with { mut v => v = v + 1u64 } }
++            let b = fork { m.with { mut v => v = v + 1u64 } }
++            std.tasks.Task.join_ok(move a)
++            std.tasks.Task.join_ok(move b)
++        }
++        assert Mutex.into_inner(move m) == 2u64
++    }
++}
++
++/// Uses and releases the handle whose box is at `ptr`: a `fork` takes no owned handle.
++priv fn race_use_shared(ptr: u64) {
++    let s = Shared<u64> { ptr }
++    let v = s.with(|v: u64| -> u64 { v })
++    Shared.release<u64>(move s)
++    assert v == 5u64
++}
++
++test "Shared is freed after its last use" {
++    provide { std.tasks.Tasks.Deterministic } {
++        let s = Shared.new<u64>(5u64)
++        let second = shared_unwrap_ptr<u64>(move Shared.share<u64>(s))
++        let first = shared_unwrap_ptr<u64>(move s)
++        scope {
++            let a = fork { race_use_shared(first) }
++            let b = fork { race_use_shared(second) }
++            std.tasks.Task.join_ok(move a)
++            std.tasks.Task.join_ok(move b)
++        }
++    }
++}
++
++test "Channel hands over a buffered item" {
++    provide { std.tasks.Tasks.Deterministic } {
++        let ch = Channel.new<u64>(1u64)
++        let got = Atomic.new(0u64)
++        scope {
++            let a = fork { let _ = ch.send(7u64) }
++            let b = fork { got.store(ch.recv() catch { ChannelClosed {} => 0u64 }, .Relaxed) }
++            std.tasks.Task.join_ok(move a)
++            std.tasks.Task.join_ok(move b)
++        }
++        Channel.release(move ch)
++        assert got.load(.Relaxed) == 7u64
++    }
++}
++
++test "Latch orders what came before it" {
++    provide { std.tasks.Tasks.Deterministic } {
++        let at = race_block()
++        let l = Latch.new(1u64)
++        scope {
++            let a = fork { std.rt.cell_store_at<u64>(at, 3u64); l.count_down() }
++            let b = fork { l.wait(); assert std.rt.cell_load_at<u64>(at) == 3u64 }
++            std.tasks.Task.join_ok(move a)
++            std.tasks.Task.join_ok(move b)
++        }
++        std.rt.rt_free(at)
++    }
++}
++
++priv fn race_with_permit(s: Semaphore, at: u64) {
++    s.acquire(1u64)
++    std.rt.cell_store_at<u64>(at, std.rt.cell_load_at<u64>(at) + 1u64)
++    s.release(1u64)
++}
++
++test "Semaphore of one permit excludes" {
++    provide { std.tasks.Tasks.Deterministic } {
++        let at = race_block()
++        let s = Semaphore.new(1u64)
++        scope {
++            let a = fork { race_with_permit(s, at) }
++            let b = fork { race_with_permit(s, at) }
++            std.tasks.Task.join_ok(move a)
++            std.tasks.Task.join_ok(move b)
++        }
++        assert std.rt.cell_load_at<u64>(at) == 2u64
++        std.rt.rt_free(at)
++    }
++}
 diff --git a/std/tasks.blood b/std/tasks.blood
 index a52a8f6..8e59185 100644
 --- a/std/tasks.blood

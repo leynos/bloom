@@ -34,8 +34,8 @@ A test ends in one of these verdicts:
 
 - **proved**: every distinguishable schedule ran, and none failed.
 - **bounded**: none failed, but some were left out. The report says why.
-- **violated**: a schedule failed. The report lists its atomic operations, and
-  gives a command to replay it.
+- **violated**: a schedule failed or had a data race. The report lists its
+  atomic operations, and gives a command to replay it.
 
 ## How it works
 
@@ -51,11 +51,33 @@ that fits in the bound.
 The explorer's unit test compares it with brute force on random small programs:
 both must see the same outcomes.
 
+## Data races
+
+In every schedule Bloom also looks for data races: two accesses to the same raw
+memory, not both atomic and not both reads, that nothing orders. Only these
+order anything:
+
+- a release that an acquire reads from, fences included;
+- starting a task, and joining it.
+
+A futex wake does not, because hardware promises nothing there. This is how an
+ordering that is too weak shows up, even though every run is sequentially
+consistent: the values are right, but nothing protects the memory they guard.
+
+Safe Blood cannot reach raw memory, so these races are bugs in the standard
+library or in the compiler. `make test-races` checks known answers, and
+`make test-orderings` weakens orderings in copies of the library's mutex,
+channel, latch, semaphore and shared pointer, and expects each to be caught.
+
+It matters most for optimized builds, which use the orderings as written. With
+`--dev`, Blood 0.0.22 makes every atomic operation strong.
+
 ## Trying it on Manday
 
 [Manday](https://github.com/leynos/manday) renders on a worker while its window
 answers input. Its `manday.desk` tests run both sides, joined by two channels
-and an atomic, on windows of one or two pixels.
+and an atomic, on windows of one or two pixels. Its channels hold one item, so
+the last section's note on native code applies.
 
 `make test-manday MANDAY=/path/to/manday` explores them with at most one
 preemption, then plants five bugs in a copy. It finds no fault in Manday, and
@@ -64,7 +86,7 @@ finds every planted bug:
 | Planted bug                               | Schedule | One ordinary run |
 | ----------------------------------------- | -------- | ---------------- |
 | A torn render calls itself complete       | 1        | fails            |
-| Staleness is sampled before the rows      | 1        | passes           |
+| Staleness is sampled before the rows      | 1        | depends on luck  |
 | A result is shown whatever its generation | 343      | passes           |
 | Closing leaves the results channel open   | 19       | passes           |
 | Closing leaves the jobs channel open      | 1        | fails            |
@@ -79,14 +101,21 @@ missed.
 ## What a proof does not cover
 
 - **Weak memory.** Memory is sequentially consistent, whatever ordering the code
-  asks for. A bug that needs `Relaxed` to misbehave is not found.
+  asks for, so a load never returns a stale value. A weak ordering is found only
+  if it causes a data race on raw memory. One that lets atomics alone disagree,
+  as in store buffering, is not.
+- **Code that only native builds run.** Blood's library sometimes takes another
+  path in the virtual machine. Above all, a channel whose capacity is a power of
+  two is a lock-free ring in native code, but a queue under a mutex here. So a
+  proof covers how a program uses such a channel, not the ring itself.
 - **Other inputs.** A proof is about one test, its seeds and its worker count.
-- **Data races on plain memory.** Bloom relies on Blood's ownership rules to
-  exclude them.
+- **Data races through a borrow.** A borrow of shared memory counts as one read,
+  made when it starts. For the rest, Bloom relies on Blood's ownership rules.
 - **Spurious wake-ups**, which never happen here.
 - **Time.** The clock moves only when no task can run.
 - **The task runtime's own counters.** For a scope without a concurrency limit,
-  the runtime declares that the order of its bookkeeping cannot be observed.
+  the runtime declares that the order of its bookkeeping cannot be observed. A
+  race that this order hides can be missed.
 
 ## Development
 

@@ -10,6 +10,7 @@ PATCH := patches/explore.patch
 # Upstream's tests of the code that the patch touches, and the patch's own.
 COMPILER_TESTS := \
 	compiler/eval/schedule_tests.blood \
+	compiler/eval/race_tests.blood \
 	compiler/eval/vm_fibers_tests.blood \
 	compiler/eval/vm_exec_tests.blood \
 	compiler/eval/interp_test_tests.blood \
@@ -18,7 +19,7 @@ COMPILER_TESTS := \
 	compiler/drive/cli_parse_tests.blood
 STD_TESTS := std/tasks_tests.blood std/tasks_det_tests.blood std/sync
 
-.PHONY: all build check-fmt lint typecheck markdownlint test test-litmus test-bounded test-compiler test-std test-manday patch
+.PHONY: all build check-fmt lint typecheck markdownlint test test-litmus test-bounded test-races test-orderings test-compiler test-std test-manday patch
 
 all: check-fmt lint typecheck markdownlint test
 
@@ -61,13 +62,20 @@ typecheck:
 markdownlint:
 	markdownlint-cli2 README.md
 
-test: test-litmus test-bounded test-compiler test-std
+test: test-litmus test-bounded test-races test-orderings test-compiler test-std
 
 test-litmus: build
 	python3 tools/check_litmus.py --blood $(CURDIR)/bin/bloom
 
 test-bounded: build
 	python3 tools/check_litmus.py --blood $(CURDIR)/bin/bloom --max-preemptions 2
+
+test-races: build
+	python3 tools/check_litmus.py --blood $(CURDIR)/bin/bloom --suite races
+
+# Weakens orderings in copies of the standard library, and expects a data race for each.
+test-orderings: build
+	python3 tools/check_orderings.py --blood $(CURDIR)/bin/bloom
 
 # Explores Manday, then bugs planted in a copy of it: `make test-manday MANDAY=/path/to/manday`.
 # Not part of `test`, as it needs a checkout with the `manday.desk` module.
