@@ -1,0 +1,128 @@
+/// Small programs that look right and are not, each beside one that is. `docs/introduction.md`
+/// explains them.
+namespace examples;
+
+/// Counts a visitor the obvious way: read the number, write one more.
+priv fn count_in(visitors: std.sync.Atomic<u64>) {
+    let seen = visitors.load(.SeqCst)
+    visitors.store(seen + 1, .SeqCst)
+}
+
+test "BUG two visitors are both counted" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let visitors = std.sync.Atomic.new(0u64)
+        scope {
+            let ann = fork { count_in(visitors) }
+            let bob = fork { count_in(visitors) }
+            std.tasks.Task.join_ok(move ann)
+            std.tasks.Task.join_ok(move bob)
+        }
+        assert visitors.load(.SeqCst) == 2
+    }
+}
+
+test "two visitors are both counted in one step" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let visitors = std.sync.Atomic.new(0u64)
+        scope {
+            let ann = fork { let _ = visitors.fetch_add(1, .SeqCst) }
+            let bob = fork { let _ = visitors.fetch_add(1, .SeqCst) }
+            std.tasks.Task.join_ok(move ann)
+            std.tasks.Task.join_ok(move bob)
+        }
+        assert visitors.load(.SeqCst) == 2
+    }
+}
+
+/// Books a seat if one is free. Every step is atomic; the decision is not.
+priv fn book(free: std.sync.Atomic<u64>, sold: std.sync.Atomic<u64>) {
+    if free.load(.SeqCst) > 0 {
+        let _ = free.fetch_sub(1, .SeqCst)
+        let _ = sold.fetch_add(1, .SeqCst)
+    }
+}
+
+test "BUG the last seat is sold once" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let free = std.sync.Atomic.new(1u64)
+        let sold = std.sync.Atomic.new(0u64)
+        scope {
+            let ann = fork { book(free, sold) }
+            let bob = fork { book(free, sold) }
+            std.tasks.Task.join_ok(move ann)
+            std.tasks.Task.join_ok(move bob)
+        }
+        assert sold.load(.SeqCst) == 1
+    }
+}
+
+/// Looks and books while holding the lock, so nobody can come between.
+priv fn book_locked(free: std.sync.Mutex<u64>, sold: std.sync.Atomic<u64>) {
+    free.with { mut n => if n > 0 { n -= 1; let _ = sold.fetch_add(1, .SeqCst) } }
+}
+
+test "the last seat is sold once behind a lock" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let free = std.sync.Mutex.new(1u64)
+        let sold = std.sync.Atomic.new(0u64)
+        scope {
+            let ann = fork { book_locked(free, sold) }
+            let bob = fork { book_locked(free, sold) }
+            std.tasks.Task.join_ok(move ann)
+            std.tasks.Task.join_ok(move bob)
+        }
+        assert sold.load(.SeqCst) == 1
+        let _ = std.sync.Mutex.into_inner(move free)
+    }
+}
+
+/// What a ticket machine promises, one call at a time: each call gets the next number.
+@derive(Copy)
+struct Machine {}
+
+@derive(Eq, Ord, Hash, Copy)
+struct Took { number: u64 }
+
+impl verify.Model<u64, Took> for Machine {
+    fn init(_m: Self, mut out: Vec<u64>) { out.push(0) }
+    fn actions(_m: Self, next: u64, mut out: Vec<Took>) { out.push(Took { number: next }) }
+    fn step(_m: Self, next: u64, a: Took) -> Option<u64> { if a.number == next { .Some(next + 1) } else { .None } }
+}
+
+impl verify.Named<Took> for Machine {
+    fn action_name(_m: Self, a: Took) -> str { "took ${a.number}" }
+}
+
+/// One customer takes a ticket, and writes down the number with when the call began and ended.
+priv fn customer(who: u16, torn: bool, next: std.sync.Atomic<u64>, clock: std.sync.Atomic<u64>, log: std.sync.Mutex<Vec<verify.Call<Took>>>) {
+    let from = clock.fetch_add(1, .SeqCst)
+    let number = if torn { let n = next.load(.SeqCst); next.store(n + 1, .SeqCst); n } else { next.fetch_add(1, .SeqCst) }
+    let to = clock.fetch_add(1, .SeqCst)
+    log.with { mut calls => calls.push(verify.Call.completed<Took>(who, from, to, 0, Took { number })) }
+}
+
+/// Two customers at one machine: every call they made.
+priv fn customers(torn: bool) -> Vec<verify.Call<Took>> needs { std.tasks.Tasks } {
+    let next = std.sync.Atomic.new(0u64)
+    let clock = std.sync.Atomic.new(0u64)
+    let log: std.sync.Mutex<Vec<verify.Call<Took>>> = std.sync.Mutex.new([])
+    scope {
+        let ann = fork { customer(0, torn, next, clock, log) }
+        let bob = fork { customer(1, torn, next, clock, log) }
+        std.tasks.Task.join_ok(move ann)
+        std.tasks.Task.join_ok(move bob)
+    }
+    std.sync.Mutex.into_inner(move log)
+}
+
+test "BUG a torn ticket machine is linearizable" {
+    provide { std.tasks.Tasks.Deterministic } {
+        verify.spec<Machine, u64, Took>(Machine {}).linearizable(customers(true), .{ name: "tickets" })
+    }
+}
+
+test "a ticket machine is linearizable" {
+    provide { std.tasks.Tasks.Deterministic } {
+        verify.spec<Machine, u64, Took>(Machine {}).linearizable(customers(false), .{ name: "tickets" })
+    }
+}

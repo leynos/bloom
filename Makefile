@@ -19,7 +19,7 @@ COMPILER_TESTS := \
 	compiler/drive/cli_parse_tests.blood
 STD_TESTS := std/tasks_tests.blood std/tasks_det_tests.blood std/sync
 
-.PHONY: all build check-fmt lint typecheck markdownlint test test-litmus test-bounded test-races test-orderings test-compiler test-std test-manday patch
+.PHONY: all build check-fmt lint typecheck markdownlint test test-litmus test-examples test-bounded test-races test-orderings test-compiler test-std test-manday patch
 
 all: check-fmt lint typecheck markdownlint test
 
@@ -55,17 +55,22 @@ check-fmt:
 lint:
 	ruff check tools
 	cd litmus && $(BLOOD) check . && $(BLOOD) lint .
+	cd examples && $(BLOOD) check . && $(BLOOD) lint .
 
 typecheck:
 	ty check tools
 
 markdownlint:
-	markdownlint-cli2 README.md
+	markdownlint-cli2 README.md "docs/**/*.md"
 
-test: test-litmus test-bounded test-races test-orderings test-compiler test-std
+test: test-litmus test-examples test-bounded test-races test-orderings test-compiler test-std
 
 test-litmus: build
 	python3 tools/check_litmus.py --blood $(CURDIR)/bin/bloom
+
+# The programs in docs/introduction.md.
+test-examples: build
+	python3 tools/check_litmus.py --blood $(CURDIR)/bin/bloom --suite examples
 
 test-bounded: build
 	python3 tools/check_litmus.py --blood $(CURDIR)/bin/bloom --max-preemptions 2

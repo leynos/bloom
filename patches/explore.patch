@@ -2100,12 +2100,178 @@ index 5777f33..a80dd5a 100644
  | `--replay TOKEN` | Replay a `bt1_` token. |
  | `--engine vm\|native` | Tape parameters and fibers need `vm`. `--dev` (-O0, default), `--release` (-O3), or `--guard` (rejects `--fuzz`). |
  | `--trace TEST\|TOKEN` | One VM case (seeded TEST: `--seed S`): verdict, frames, last 256 events. |
+diff --git a/std/sync/channel.blood b/std/sync/channel.blood
+index d5c1a4d..650e7b2 100644
+--- a/std/sync/channel.blood
++++ b/std/sync/channel.blood
+@@ -369,7 +369,7 @@ pub fn Channel.new<T: ?Discard + std.Portable>(cap: u64) -> Channel<T> {
+     let off = chan_off<T>();
+     let ptr = shared_alloc_box(off, shared_size_of<ChanCell<T>>());
+     let align_t = shared_align_of<T>();
+-    let rp: u64 = if std.perf.steps() == 0 && std.os.target_os() != 3 && cap > 0 && cap <= RING_MAX_CAP && (cap & (cap - 1)) == 0 && align_t <= 16 {
++    let rp: u64 = if std.os.target_os() != 3 && cap > 0 && cap <= RING_MAX_CAP && (cap & (cap - 1)) == 0 && align_t <= 16 {
+         let vo = ring_align_up(8, align_t);
+         let raw_s = ring_align_up(vo + shared_size_of<T>(), 16);
+         let stride = if cap <= 64 && raw_s < 128 { 128 } else { raw_s };
+@@ -797,12 +797,23 @@ priv fn chan_can_spin() -> bool {
+     cpus > 1
+ }
+ 
++/// Under the BIR VM, lets another fiber go and returns `true`; natively does nothing. It stands in
++/// for a wait that a peer ends by a store, without a wake. The VM's clock moves only once no fiber
++/// can run, so a timed park there would never end before the peer's store, as a native one can.
++@inline
++priv fn ring_vm_yield() -> bool {
++    if std.perf.steps() == 0 { return false }
++    std.tasks.fiber_yield();
++    true
++}
++
+ /// Spins or parks briefly waiting for an in-flight peer that already claimed `slot` to publish its
+ /// next sequence word. Outlined `@cold` so [[ring_try_send_fast]] and [[ring_try_recv_fast]] stay
+ /// compact enough to inline into their wrappers.
+ @cold
+ @overflow(wrap)
+ priv fn ring_wait_inflight(slot: u64, seq: u64, inflight_i: u32, wait_ns: u64) -> u32 {
++    if ring_vm_yield() { return inflight_i }
+     if inflight_i < CHAN_SPIN_RETRIES && chan_can_spin() {
+         chan_pause(inflight_i);
+         return inflight_i + 1
+@@ -1073,7 +1084,7 @@ priv fn ring_await_published_until(rp: u64, has_deadline: bool, deadline: u64, h
+         if wait_i < CHAN_SPIN_RETRIES && chan_can_spin() {
+             chan_pause(wait_i);
+             wait_i = wait_i + 1
+-        } else {
++        } else if !ring_vm_yield() {
+             let lo: u32 = std.rt.atomic_load_at<u32>(slot, Ordering.Relaxed);
+             if std.rt.atomic_load_at<u64>(slot, Ordering.Acquire) == pending_seq {
+                 std.rt.park_point(slot, lo, .Some(wait_ns))
+@@ -1113,6 +1124,7 @@ priv fn ring_demote_some_locked<T: ?Discard>(rp: u64, mut q: ChanQueue<T>, parti
+         let wait_i: u32 = 0;
+         while std.rt.atomic_load_at<u64>(slot, Ordering.Acquire) != want {
+             if partial { return (true, pos) }
++            let _ = ring_vm_yield();
+             chan_pause(wait_i);
+             wait_i = if wait_i < CHAN_SPIN_RETRIES { wait_i + 1 } else { CHAN_SPIN_RETRIES };
+         }
+@@ -1157,7 +1169,7 @@ priv fn ring_clamp_cap(n: u64, cap: u64) -> u64 {
+ /// `max_lo <= c(t_p)` at some sample instant `t_p` and `min_hi >= c(t_q)` at some sample instant
+ /// `t_q` within this call, and `c` steps by `±1` per `SeqCst` update: exiting on `h2 == h1`,
+ /// `t2 == t1`, or `max_lo >= min_hi` (returning `min_hi` by discrete IVT) always returns an exact
+-/// occupancy observed during the call. Only called when `rp != 0` (never on VM or WASM).
++/// occupancy observed during the call. Only called when `rp != 0` (never on WASM).
+ priv fn ring_len_snapshot(rp: u64) -> (u64, bool) {
+     let head_a: u64 = rp + RING_HEAD_OFF;
+     let tail_a: u64 = rp + RING_TAIL_OFF;
+@@ -1189,9 +1201,11 @@ priv fn ring_len_snapshot(rp: u64) -> (u64, bool) {
+         // stack-local `Atomic<u32>` (avoiding mixed-size 32/64-bit loads on `head_a` and
+         // guaranteeing a bounded backoff pause under sustained contention), then re-seed
+         // `h1`/`t1` while keeping `mlo`/`mhi2` across the call.
+-        let wait_w = Atomic.new<u32>(0u32);
+-        std.rt.park_point(atomic_addr_of(wait_w), 0u32, .Some(RING_LEN_BACKOFF_NS));
+-        let _ = Atomic.into_inner<u32>(move wait_w);
++        if !ring_vm_yield() {
++            let wait_w = Atomic.new<u32>(0u32);
++            std.rt.park_point(atomic_addr_of(wait_w), 0u32, .Some(RING_LEN_BACKOFF_NS));
++            let _ = Atomic.into_inner<u32>(move wait_w);
++        }
+         let nh: u64 = std.rt.atomic_load_at<u64>(head_a, Ordering.SeqCst);
+         let nt: u64 = std.rt.atomic_load_at<u64>(tail_a, Ordering.SeqCst);
+         if ((nh | nt) & RING_SLOW_BIT) != 0u64 { break (0u64, true) }
+@@ -1547,7 +1561,7 @@ priv fn chan_wait_drain(firing_a: u64) {
+     loop (spin: u32 = 0u32) {
+         let pins = std.rt.atomic_load_at<u32>(firing_a, Ordering.Acquire);
+         if pins == 0u32 { break () }
+-        std.tasks.fiber_yield();
++        if ring_vm_yield() { continue(spin) }
+         if spin < CHAN_SPIN_RETRIES && chan_can_spin() {
+             chan_pause(spin);
+             continue(spin + 1u32)
+diff --git a/std/sync/channel_tests.blood b/std/sync/channel_tests.blood
+index bfbe85c..95db3e0 100644
+--- a/std/sync/channel_tests.blood
++++ b/std/sync/channel_tests.blood
+@@ -1934,12 +1934,11 @@ test "Channel.recv_timeout: fast paths, linear payloads, and deadline under VM f
+         };
+         assert sum_pair == 42u64 && dt_pair >= 25_000_000u64 && dt_pair < 500_000_000u64;
+         Channel.release<u64>(move ch_pair);
+-        // Bounded `Channel.new<u64>(4)` under VM fibers (uses the locked queue, `rp == 0`, since
+-        // `Channel.new` allocates the Vyukov ring only when `std.perf.steps() == 0`): empty
++        // Bounded `Channel.new<u64>(4)` under VM fibers (on the Vyukov ring, as native code is): empty
+         // timeout, prompt delivery/close, and same-tick send/close preserving exact single-delivery
+         // and distinguishing `Timeout` from `Closed`.
+         let ch_b_empty = Channel.new<u64>(4u64);
+-        assert chan_ring_ptr<u64>(ch_b_empty.ptr) == 0u64;
++        assert chan_ring_ptr<u64>(ch_b_empty.ptr) != 0u64;
+         let t_be: u64 = std.tasks.fiber_now();
+         let be_to: bool = match ch_b_empty.recv_timeout(20_000_000u64) {
+             Result.Err(error) => error == RecvTimeoutError.Timeout,
+@@ -2709,12 +2708,12 @@ test "ChanWait: native waiters racing cancel against sends and close, beside pla
+ }
+ 
+ test "Vyukov ring handles cap=1 wraparound, non-power-of-2 fallback, and FIFO demotion on close/drain" {
+-    // Power-of-two native channels use the lock-free ring; non-power-of-two stays on ChanQueue.
++    // Power-of-two channels use the lock-free ring; non-power-of-two stays on ChanQueue.
+     let c3 = Channel.new<u64>(3)
+     assert chan_ring_ptr<u64>(c3.ptr) == 0
+     let _ = Channel.into_vec<u64>(move c3)
+ 
+-    let want_ring: bool = std.perf.steps() == 0 && std.os.target_os() != 3
++    let want_ring: bool = std.os.target_os() != 3
+     let c1 = Channel.new<u64>(1)
+     assert (chan_ring_ptr<u64>(c1.ptr) != 0) == want_ring
+     for i: u64 in 0..8 {
+@@ -2746,7 +2745,7 @@ test "Vyukov ring handles cap=1 wraparound, non-power-of-2 fallback, and FIFO de
+ test "Vyukov ring preserves strict per-producer FIFO across concurrent mid-stream close" {
+     for cap: u64 in [4u64, 64u64] {
+         for _round: u64 in 0..8 {
+-            let want_ring: bool = std.perf.steps() == 0 && std.os.target_os() != 3
++            let want_ring: bool = std.os.target_os() != 3
+             let ch = Channel.new<u64>(cap)
+             assert (chan_ring_ptr<u64>(ch.ptr) != 0) == want_ring
+             let done_p = Atomic.new<u64>(0)
+@@ -2799,7 +2798,7 @@ test "Vyukov ring preserves strict per-producer FIFO across concurrent mid-strea
+ test "Vyukov ring waits for in-flight reservations instead of returning false Empty/Full" {
+     let ch = Channel.new<u64>(2)
+     let rp = chan_ring_ptr<u64>(ch.ptr)
+-    assert (rp != 0) == (std.perf.steps() == 0 && std.os.target_os() != 3)
++    assert (rp != 0) == (std.os.target_os() != 3)
+     if rp != 0 {
+         let vo: u64 = std.rt.atomic_load_at<u64>(rp + RING_VAL_OFF, Ordering.Relaxed)
+         let s0: u64 = rp + RING_SLOTS_OFF
+@@ -2887,7 +2886,7 @@ test "Vyukov ring len snapshot never observes torn zero during send-before-recv"
+ test "Vyukov ring recv_timeout enforces zero and finite deadlines on paused reservation" {
+     let ch = Channel.new<u64>(2)
+     let rp = chan_ring_ptr<u64>(ch.ptr)
+-    assert (rp != 0) == (std.perf.steps() == 0 && std.os.target_os() != 3)
++    assert (rp != 0) == (std.os.target_os() != 3)
+     if rp != 0 {
+         let vo: u64 = std.rt.atomic_load_at<u64>(rp + RING_VAL_OFF, Ordering.Relaxed)
+         let s0: u64 = rp + RING_SLOTS_OFF
+@@ -2933,7 +2932,7 @@ test "Vyukov ring recv_timeout enforces zero and finite deadlines on paused rese
+ test "Vyukov ring close while producer paused does not block recv_timeout or len on mutex" {
+     let ch = Channel.new<u64>(2)
+     let rp = chan_ring_ptr<u64>(ch.ptr)
+-    assert (rp != 0) == (std.perf.steps() == 0 && std.os.target_os() != 3)
++    assert (rp != 0) == (std.os.target_os() != 3)
+     if rp != 0 {
+         let vo: u64 = std.rt.atomic_load_at<u64>(rp + RING_VAL_OFF, Ordering.Relaxed)
+         let s0: u64 = rp + RING_SLOTS_OFF
+@@ -3087,7 +3086,7 @@ test "Vyukov ring sealed 2-receiver partial demotion reprobes ChanQueue on head
+ test "Vyukov ring drain preserves lock-free fast path and wakes blocked sender" {
+     let ch = Channel.new<u64>(2)
+     let rp = chan_ring_ptr<u64>(ch.ptr)
+-    assert (rp != 0) == (std.perf.steps() == 0 && std.os.target_os() != 3)
++    assert (rp != 0) == (std.os.target_os() != 3)
+     assert ch.try_send(10).is_ok() && ch.try_send(20).is_ok()
+     let sent_third = Atomic.new<u64>(0)
+     provide { std.tasks.Tasks = std.tasks.PoolTasks } {
 diff --git a/std/sync/race_tests.blood b/std/sync/race_tests.blood
 new file mode 100644
-index 0000000..28c9cf0
+index 0000000..6adf249
 --- /dev/null
 +++ b/std/sync/race_tests.blood
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,249 @@
 +/// Orderings that protect raw memory, for `blood test --explore`, which looks for data races. A
 +/// `BUG` test has one, so exploring must find it; an ordinary run passes them all.
 +namespace std.sync;
@@ -2249,9 +2415,13 @@ index 0000000..28c9cf0
 +    }
 +}
 +
++/// Whether `ch` has the lock-free ring, which native code gives it too.
++priv fn race_on_ring<T: ?Discard + std.Portable>(ch: Channel<T>) -> bool { chan_ring_ptr<T>(ch.ptr) != 0u64 }
++
 +test "Channel hands over a buffered item" {
 +    provide { std.tasks.Tasks.Deterministic } {
 +        let ch = Channel.new<u64>(1u64)
++        assert race_on_ring<u64>(ch)
 +        let got = Atomic.new(0u64)
 +        scope {
 +            let a = fork { let _ = ch.send(7u64) }
@@ -2261,6 +2431,59 @@ index 0000000..28c9cf0
 +        }
 +        Channel.release(move ch)
 +        assert got.load(.Relaxed) == 7u64
++    }
++}
++
++test "Channel makes a sender wait for room" {
++    provide { std.tasks.Tasks.Deterministic } {
++        let ch = Channel.new<u64>(1u64)
++        assert race_on_ring<u64>(ch)
++        let _ = ch.try_send(1u64)
++        let got = Atomic.new(0u64)
++        scope {
++            let a = fork { let _ = ch.send(2u64) }
++            let b = fork { got.store(ch.recv() catch { ChannelClosed {} => 0u64 }, .Relaxed) }
++            std.tasks.Task.join_ok(move a)
++            std.tasks.Task.join_ok(move b)
++        }
++        assert got.load(.Relaxed) == 1u64
++        assert (ch.recv() catch { ChannelClosed {} => 0u64 }) == 2u64
++        Channel.release(move ch)
++    }
++}
++
++test "Channel gives one item to one of two receivers" {
++    provide { std.tasks.Tasks.Deterministic } {
++        let ch = Channel.new<u64>(1u64)
++        assert race_on_ring<u64>(ch)
++        let got = Atomic.new(0u64)
++        let _ = ch.try_send(5u64)
++        scope {
++            let a = fork { if ch.try_recv() is .Ok { value } { let _ = got.fetch_add(value, .Relaxed) } }
++            let b = fork { if ch.try_recv() is .Ok { value } { let _ = got.fetch_add(value, .Relaxed) } }
++            std.tasks.Task.join_ok(move a)
++            std.tasks.Task.join_ok(move b)
++        }
++        Channel.release(move ch)
++        assert got.load(.Relaxed) == 5u64
++    }
++}
++
++test "Channel keeps an item sent before it closes" {
++    provide { std.tasks.Tasks.Deterministic } {
++        let ch = Channel.new<u64>(1u64)
++        assert race_on_ring<u64>(ch)
++        let sent = Atomic.new(0u64)
++        let got = Atomic.new(0u64)
++        scope {
++            let a = fork { if ch.try_send(3u64) is .Ok { .. } { sent.store(3u64, .Relaxed) } }
++            let b = fork { let _ = ch.close() }
++            std.tasks.Task.join_ok(move a)
++            std.tasks.Task.join_ok(move b)
++        }
++        got.store(ch.recv() catch { ChannelClosed {} => 0u64 }, .Relaxed)
++        Channel.release(move ch)
++        assert got.load(.Relaxed) == sent.load(.Relaxed)
 +    }
 +}
 +

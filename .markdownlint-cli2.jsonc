@@ -1,0 +1,4 @@
+{
+  // Neither a table nor a diagram can be wrapped.
+  "config": { "MD013": { "tables": false, "code_blocks": false } }
+}

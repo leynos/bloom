@@ -33,16 +33,17 @@ class Fault(typ.NamedTuple):
     file: str
     old: str
     new: str
-    also: tuple[str, str] | None = None
 
 
 MUTEX = "Mutex protects what it holds"
 SHARED = "Shared is freed after its last use"
 CHANNEL = "Channel hands over a buffered item"
+ROOM = "Channel makes a sender wait for room"
 LATCH = "Latch orders what came before it"
 SEMAPHORE = "Semaphore of one permit excludes"
 
-# One copy each. The channel has a mutex of its own, so it stands alone.
+# One copy each. The channel has a mutex of its own, so it stands alone,
+# and one fault in it could hide another.
 COPIES_OF = [
     [
         Fault(
@@ -97,9 +98,15 @@ COPIES_OF = [
             "channel",
             "(slot, want_w | 1, Ordering.Release)",
             "(slot, want_w | 1, Ordering.Relaxed)",
-            # The VM gets a channel without the lock-free ring that native code
-            # uses, so switch the ring on.
-            also=("if std.perf.steps() == 0 && std.os.target_os() != 3", "if true"),
+        ),
+    ],
+    [
+        Fault(
+            "a freed slot is not released",
+            ROOM,
+            "channel",
+            "(slot, (pos + mask + 1) << 1, Ordering.Release);\n                return",
+            "(slot, (pos + mask + 1) << 1, Ordering.Relaxed);\n                return",
         ),
     ],
 ]
@@ -126,10 +133,9 @@ def copy_with(number: int, faults: list[Fault]) -> Path:
     for fault in faults:
         path = place / "std" / "sync" / f"{fault.file}.blood"
         text = path.read_text(encoding="utf-8")
-        for old, new in ((fault.old, fault.new), *([fault.also] if fault.also else [])):
-            if old not in text:
-                raise SystemExit(f"{fault.title}: the text to replace is gone")
-            text = text.replace(old, new)
+        if fault.old not in text:
+            raise SystemExit(f"{fault.title}: the text to replace is gone")
+        text = text.replace(fault.old, fault.new)
         # Break the hard link first: the original must keep its text.
         path.unlink()
         path.write_text(text, encoding="utf-8")
@@ -161,7 +167,7 @@ def main() -> int:
     """Check that each fault is found as a data race."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--blood", required=True, help="the patched compiler")
-    parser.add_argument("-j", "--jobs", type=int, default=3)
+    parser.add_argument("-j", "--jobs", type=int, default=4)
     parser.add_argument("extra", nargs="*", help="more options for `blood test`")
     args = parser.parse_args()
     bad = 0
